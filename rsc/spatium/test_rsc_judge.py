@@ -22,6 +22,29 @@ A law that now fails is a regression; one that now holds is a gain -- run `rsc_l
 """
 
 
+class Ledger(unittest.TestCase):
+    VERDICT = {"branch": "task/h2-1", "base": "main", "accept": True, "reason": "every step passed",
+               "task": TASK | {"check": "python3 rsc/spatium/rsc_laws.py check H2"},
+               "steps": [{"step": "size", "ok": True, "seen": {"touched": 6, "added": 10, "removed": 30, "S": 6.0}, "seconds": 0.0},
+                         {"step": "no weaker", "ok": True, "seen": {"before": {"test_cases": 2}, "after": {"test_cases": 3}}, "seconds": 1.5},
+                         {"step": "builds", "ok": True, "seen": "spatium_tests", "seconds": 700.0}]}
+
+    def test_a_row_says_what_was_judged_by_whom_and_what_it_cost(self):
+        r = rj.ledger_row(self.VERDICT, "abc", "a rule", [{"kind": "merge"}], "2026-11-13")
+        self.assertEqual(r["move"], {"branch": "task/h2-1", "touched": 6, "added": 10, "removed": 30, "S": 6.0})
+        self.assertEqual(r["task"]["origin"], "python3 rsc/spatium/rsc_laws.py")
+        self.assertEqual(r["steps"], {"size": True, "no weaker": True, "builds": True})
+        self.assertEqual(r["judge_seconds"], 701.5)
+        self.assertEqual(r["interventions"], [{"kind": "merge"}])
+
+    def test_a_refused_verdict_is_a_row_too(self):
+        v = self.VERDICT | {"accept": False, "reason": "builds: error"}
+        v["steps"] = self.VERDICT["steps"][:2] + [{"step": "builds", "ok": False, "seen": "error", "seconds": 3.0}]
+        r = rj.ledger_row(v, "abc", "a rule", [], None)
+        self.assertFalse(r["accept"])
+        self.assertFalse(r["steps"]["builds"])
+
+
 class Size(unittest.TestCase):
     def test_s_is_touched_over_net_growth(self):
         self.assertEqual(rj.size_of("10\t2\ta.hpp\n0\t5\tb.cpp\n-\t-\tc.png"),
