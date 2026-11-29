@@ -23,6 +23,11 @@ step that fails:
   generated   the checks CI runs on what is generated from the tree: roadmap, file references,
               capabilities, consumers
 
+With --ledger PATH the verdict is also appended to the game's ledger as one row: the state it was judged on (the
+merge base), the task and the sensor it came from, the move (the branch and its size), who proposed it, every step's
+outcome, the judge's seconds and the people's interventions (--interventions, a JSON list; none is the aim). Every row
+is a training row and the autonomy count; --from-verdict FILE makes the row from a verdict written before.
+
 The branch is judged in a work tree of its own, ~/tmp/judge/tree, with a build directory that stays
 between verdicts, so a second branch rebuilds only what it changes; nothing in the checkout this
 runs from is touched. The verdict is JSON: every step with its outcome, its time and what it saw,
@@ -214,13 +219,44 @@ def judge(branch, base, task):
     return steps
 
 
+def ledger_row(verdict, state, proposer, interventions, at):
+    """One row of the game's ledger from a verdict: what was judged, on what, by whom, what it said, what it cost."""
+    steps = {x["step"]: x for x in verdict["steps"]}
+    size = steps.get("size", {}).get("seen", {})
+    weak = steps.get("no weaker", {}).get("seen", {})
+    task = verdict["task"]
+    return {"at": at, "project": "spatium", "state": state, "base": verdict["base"],
+            "task": {k: task.get(k) for k in ("kind", "space", "claim")} | {"origin": task.get("check", "").split(" check")[0]},
+            "move": {"branch": verdict["branch"]} | {k: size.get(k) for k in ("touched", "added", "removed", "S")},
+            "proposer": proposer, "accept": verdict["accept"], "reason": verdict["reason"],
+            "steps": {name: x["ok"] for name, x in steps.items()},
+            "tests": {"before": weak.get("before"), "after": weak.get("after")},
+            "laws": steps.get("no regress", {}).get("seen"), "task_seen": steps.get("the task", {}).get("seen"),
+            "judge_seconds": round(sum(x["seconds"] for x in verdict["steps"]), 1), "interventions": interventions}
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("branch")
-    ap.add_argument("--task", type=int, required=True, help="index into the base's rsc/spatium/tasks.json")
+    ap.add_argument("branch", nargs="?")
+    ap.add_argument("--task", type=int, help="index into the base's rsc/spatium/tasks.json")
     ap.add_argument("--base", default="main")
     ap.add_argument("--out")
+    ap.add_argument("--ledger", help="append the verdict to this ledger (JSON lines)")
+    ap.add_argument("--proposer", default="", help="who proposed the branch: a person, a rule, a model and its cost")
+    ap.add_argument("--interventions", default="[]", help="what people did to it, a JSON list")
+    ap.add_argument("--from-verdict", help="no judging: the ledger row of a verdict written before")
+    ap.add_argument("--state", help="with --from-verdict: the commit it was judged on")
+    ap.add_argument("--at", help="with --from-verdict: when it was judged (ISO date)")
     a = ap.parse_args()
+    if a.from_verdict:
+        verdict = json.loads(pathlib.Path(a.from_verdict).read_text())
+        row = ledger_row(verdict, a.state, a.proposer, json.loads(a.interventions), a.at)
+        with open(a.ledger, "a") as f:
+            f.write(json.dumps(row) + "\n")
+        print(json.dumps(row))
+        return 0
+    if a.branch is None or a.task is None:
+        ap.error("a branch and --task are needed to judge")
     tasks = json.loads(git("show", f"{a.base}:rsc/spatium/tasks.json"))
     task = tasks[a.task]
     steps = judge(a.branch, a.base, task)
@@ -232,6 +268,11 @@ def main():
     text = json.dumps(verdict, indent=1)
     if a.out:
         pathlib.Path(a.out).write_text(text + "\n")
+    if a.ledger:
+        row = ledger_row(verdict, git("merge-base", a.base, a.branch).strip(), a.proposer, json.loads(a.interventions),
+                         time.strftime("%Y-%m-%dT%H:%M:%S"))
+        with open(a.ledger, "a") as f:
+            f.write(json.dumps(row) + "\n")
     print(text)
     return 0 if accept else 1
 
