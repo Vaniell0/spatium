@@ -55,6 +55,10 @@ template<class Sig> struct Term {
 // A term's values on one space: its coordinates on each tuple, empty where it is undefined there.
 struct Rows {
     std::vector<std::vector<double>> at;
+    // Optional: the half-width of the enclosure each coordinate of `at` (its midpoint) lies in, tuple by tuple. A space
+    // that computes in intervals fills it, and two of its terms are equal where their enclosures meet, with no
+    // tolerance to choose; a space that does not leaves it empty and is judged by the tolerance.
+    std::vector<std::vector<double>> rad;
     int count = 0;
     // Defined on a space: on at least half of its tuples.
     bool defined() const { return !at.empty() && count * 2 >= int(at.size()); }
@@ -68,20 +72,25 @@ template<class Cmp> bool all_common(const Rows& x, const Rows& y, Cmp cmp) {
     for (int t = 0; t < n; ++t) {
         const auto &a = x.at[t], &b = y.at[t];
         if (a.empty() || b.empty()) continue;
-        if (a.size() != b.size() || !cmp(a, b)) return false;
+        if (a.size() != b.size() || !cmp(a, b, t)) return false;
         ++common;
     }
     return common * 4 >= n;
 }
 inline bool rows_eq(const Rows& x, const Rows& y, double tol) {
-    return all_common(x, y, [tol](const auto& a, const auto& b) {
-        for (std::size_t m = 0; m < a.size(); ++m)
-            if (std::abs(a[m] - b[m]) > tol * (1 + std::abs(a[m]))) return false;
+    const bool enclosed = !x.rad.empty() && !y.rad.empty();
+    return all_common(x, y, [&](const auto& a, const auto& b, int t) {
+        for (std::size_t m = 0; m < a.size(); ++m) {
+            // enclosures meet: midpoints within the sum of the half-widths (and the rounding of the midpoint itself)
+            const double allow = enclosed ? x.rad[t][m] + y.rad[t][m] + std::numeric_limits<double>::epsilon() * (std::abs(a[m]) + std::abs(b[m]))
+                                          : tol * (1 + std::abs(a[m]));
+            if (std::abs(a[m] - b[m]) > allow) return false;
+        }
         return true;
     });
 }
 inline bool rows_le(const Rows& x, const Rows& y, double tol) {
-    return all_common(x, y, [tol](const auto& a, const auto& b) { return a[0] <= b[0] + tol * (1 + std::abs(b[0])); });
+    return all_common(x, y, [tol](const auto& a, const auto& b, int) { return a[0] <= b[0] + tol * (1 + std::abs(b[0])); });
 }
 // What merge candidates share, read on the first two tuples.
 inline double rows_key(const Rows& x) {
