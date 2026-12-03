@@ -42,6 +42,7 @@ add_executable(spatium_tests
     test_product.cpp
     test_metric_chart.cpp
     test_pullback.cpp
+    test_categorical.cpp
     test_integrate_volume.cpp
     test_constant_curvature.cpp
     test_minkowski.cpp
