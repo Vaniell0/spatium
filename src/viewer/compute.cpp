@@ -4,15 +4,83 @@
 
 #include <shaderc/shaderc.hpp>
 
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace spatium::viewer::compute {
 
 namespace {
 
+// Where the caches live: SPATIUM_CACHE_DIR, else $XDG_CACHE_HOME/spatium, else ~/.cache/spatium; empty when SPATIUM_NO_CACHE is set.
+std::filesystem::path cache_dir() {
+    if (std::getenv("SPATIUM_NO_CACHE")) return {};
+    if (const char* d = std::getenv("SPATIUM_CACHE_DIR")) return d;
+    if (const char* x = std::getenv("XDG_CACHE_HOME")) return std::filesystem::path(x) / "spatium";
+    if (const char* h = std::getenv("HOME")) return std::filesystem::path(h) / ".cache" / "spatium";
+    return {};
+}
+
+// A file written whole or not at all: a half-written cache must never be read (written beside, then renamed).
+void write_file(const std::filesystem::path& p, const void* data, std::size_t bytes) {
+    std::error_code ec;
+    std::filesystem::create_directories(p.parent_path(), ec);
+    const auto tmp = p.string() + ".tmp" + std::to_string(reinterpret_cast<std::uintptr_t>(data) & 0xffff);
+    {
+        std::ofstream f(tmp, std::ios::binary);
+        f.write(static_cast<const char*>(data), std::streamsize(bytes));
+        if (!f) return;
+    }
+    std::filesystem::rename(tmp, p, ec);
+}
+
+std::vector<char> read_file(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary | std::ios::ate);
+    if (!f) return {};
+    std::vector<char> v(std::size_t(f.tellg()));
+    f.seekg(0);
+    f.read(v.data(), std::streamsize(v.size()));
+    return f ? v : std::vector<char>{};
+}
+
+// A device name as a file name part.
+std::string file_part(std::string n) {
+    for (char& c : n) if (!std::isalnum(static_cast<unsigned char>(c))) c = '_';
+    return n;
+}
+
+// 128 bits of the source text (two FNV-1a runs with different bases): the key of a compiled module.
+std::string source_key(const char* src) {
+    std::uint64_t a = 1469598103934665603ull, b = 0x9e3779b97f4a7c15ull;
+    for (const char* p = src; *p; ++p) {
+        a = (a ^ std::uint8_t(*p)) * 1099511628211ull;
+        b = (b ^ std::uint8_t(*p)) * 0x100000001b3ull + 0x7f4a7c15ull;
+    }
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%016llx%016llx", static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
+    return buf;
+}
+
 std::vector<std::uint32_t> compile(const char* src, const char* tag) {
+    // the compiled SPIR-V, keyed by the source; the key carries the compile settings' version so a change of them never reads the old one
+    const auto dir = cache_dir();
+    std::filesystem::path file;
+    if (!dir.empty()) {
+        file = dir / "spv" / ("v1-" + source_key(src) + ".spv");
+        const auto bytes = read_file(file);
+        if (!bytes.empty() && bytes.size() % 4 == 0) {
+            std::vector<std::uint32_t> spv(bytes.size() / 4);
+            std::memcpy(spv.data(), bytes.data(), bytes.size());
+            if (spv[0] == 0x07230203u) return spv;   // SPIR-V's magic
+        }
+    }
     shaderc::Compiler compiler;
     shaderc::CompileOptions opts;
     opts.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
@@ -20,7 +88,9 @@ std::vector<std::uint32_t> compile(const char* src, const char* tag) {
     auto res = compiler.CompileGlslToSpv(src, shaderc_compute_shader, tag, opts);
     if (res.GetCompilationStatus() != shaderc_compilation_status_success)
         throw std::runtime_error(std::string("shader ") + tag + ": " + res.GetErrorMessage());
-    return {res.cbegin(), res.cend()};
+    std::vector<std::uint32_t> spv{res.cbegin(), res.cend()};
+    if (!file.empty()) write_file(file, spv.data(), spv.size() * sizeof(std::uint32_t));
+    return spv;
 }
 
 int rank(VkPhysicalDeviceType t) {
@@ -125,6 +195,16 @@ void Context::init_(const char* app_name, std::span<const char* const> instance_
 Context::~Context() {
     if (device_) {
         vkDeviceWaitIdle(device_);
+        if (pcache_handle_) {
+            std::size_t n = 0;
+            const auto dir = cache_dir();
+            if (!dir.empty() && vkGetPipelineCacheData(device_, pcache_handle_, &n, nullptr) == VK_SUCCESS && n > 0) {
+                std::vector<char> data(n);
+                if (vkGetPipelineCacheData(device_, pcache_handle_, &n, data.data()) == VK_SUCCESS)
+                    write_file(dir / ("pipelines-" + file_part(name_) + ".bin"), data.data(), n);
+            }
+            vkDestroyPipelineCache(device_, pcache_handle_, nullptr);
+        }
         vkDestroyQueryPool(device_, timestamps_, nullptr);
         vkDestroyFence(device_, fence_, nullptr);
         vkDestroyCommandPool(device_, pool_, nullptr);
@@ -132,6 +212,20 @@ Context::~Context() {
     }
     if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
     if (instance_) vkDestroyInstance(instance_, nullptr);
+}
+
+// The driver validates what it reads (header: vendor, device, cache UUID) and takes an empty cache when the data is not its own.
+VkPipelineCache Context::pcache_() {
+    if (pcache_loaded_) return pcache_handle_;
+    pcache_loaded_ = true;
+    const auto dir = cache_dir();
+    if (dir.empty()) return pcache_handle_;
+    const auto bytes = read_file(dir / ("pipelines-" + file_part(name_) + ".bin"));
+    VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    ci.initialDataSize = bytes.size();
+    ci.pInitialData = bytes.empty() ? nullptr : bytes.data();
+    if (vkCreatePipelineCache(device_, &ci, nullptr, &pcache_handle_) != VK_SUCCESS) pcache_handle_ = VK_NULL_HANDLE;
+    return pcache_handle_;
 }
 
 std::uint32_t Context::memory_type_(std::uint32_t bits) const {
@@ -248,7 +342,7 @@ Kernel::Kernel(Context& ctx, const char* glsl, const char* tag, std::uint32_t bu
     cp.stage.module = mod;
     cp.stage.pName = "main";
     cp.layout = layout_;
-    const VkResult r = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &cp, nullptr, &pipeline_);
+    const VkResult r = vkCreateComputePipelines(device_, ctx.pcache_(), 1, &cp, nullptr, &pipeline_);
     vkDestroyShaderModule(device_, mod, nullptr);
     check(r, "compute pipeline");
 

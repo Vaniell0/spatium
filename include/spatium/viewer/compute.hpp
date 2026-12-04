@@ -71,7 +71,12 @@ private:
     std::uint32_t memory_type_(std::uint32_t bits) const;
     void begin_();
     double end_and_wait_();
+    // The driver's pipeline cache, read from disk on first use and written back when the context goes: a kernel set
+    // of hundreds costs minutes to build cold and seconds warm. SPATIUM_NO_CACHE=1 turns it (and the SPIR-V cache) off.
+    VkPipelineCache pcache_();
 
+    VkPipelineCache pcache_handle_{};
+    bool pcache_loaded_ = false;
     VkInstance instance_{};
     VkSurfaceKHR surface_{};
     VkPhysicalDevice physical_{};
