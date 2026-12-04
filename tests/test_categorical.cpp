@@ -65,6 +65,25 @@ TEST_CASE("Categorical: the distance is the Bhattacharyya closed form", "[catego
     REQUIRE_THAT(s.distance(p0, p1), WithinAbs(s.distance(p1, p0), eps));
 }
 
+TEST_CASE("Categorical: the distance of two near points is read to its own precision", "[categorical]") {
+    // d about 1e-7: the cosine form rounds sum sqrt(p q) to 1 and reads a few 1e-8 at best; the chord form is exact to a few ulp, against long double
+    const Space s;
+    for (double rel : {1e-7, 1e-5, 1e-3}) {
+        P q = p0;
+        for (std::size_t i = 0; i < V; ++i) q[i] *= 1.0 + rel * (i % 2 ? 1.0 : -1.0);
+        double sum = 0;
+        for (std::size_t i = 0; i < V; ++i) sum += q[i];
+        for (std::size_t i = 0; i < V; ++i) q[i] /= sum;
+        long double s2 = 0;
+        for (std::size_t i = 0; i < V; ++i) {
+            const long double d = std::sqrt(static_cast<long double>(p0[i])) - std::sqrt(static_cast<long double>(q[i]));
+            s2 += d * d;
+        }
+        const long double ref = 4.0L * std::asin(std::sqrt(s2) / 2.0L);
+        REQUIRE_THAT(s.distance(p0, q), WithinAbs(static_cast<double>(ref), 1e-14 + 1e-12 * static_cast<double>(ref)));
+    }
+}
+
 TEST_CASE("Categorical: the triangle inequality", "[categorical]") {
     const Space s;
     REQUIRE(s.distance(p0, p2) <= s.distance(p0, p1) + s.distance(p1, p2) + eps);

@@ -63,7 +63,19 @@ struct Categorical {
         return abs(sum - T{1}) < epsilon<T>() * T(V);
     }
 
-    ScalarType distance(const PointType& p, const PointType& q) const { return sphere.distance(lift(p), lift(q)); }
+    // 4 asin(||sqrt p - sqrt q|| / 2), the chord form of 2 acos(sum sqrt(p_i q_i)): the two are equal, but acos of a coefficient rounded to 1 reads no distance below
+    // about 3e-8 (its error is eps / sin(d / 2)), where the chord's is a few eps whatever d is -- the cases are two near-uniform distributions and two consecutive states of a loop
+    ScalarType distance(const PointType& p, const PointType& q) const {
+        using std::asin;
+        using std::sqrt;
+        T s2{};
+        for (std::size_t i = 0; i < V; ++i) {
+            const T d = sqrt(p[i]) - sqrt(q[i]);
+            s2 = s2 + d * d;
+        }
+        const T half = sqrt(s2) / T{2};
+        return T{4} * asin(half < T{1} ? half : T{1});
+    }
 
     PointType exp_map(const PointType& p, const TangentVector& dp, ScalarType t) const {
         using std::sqrt;
