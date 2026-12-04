@@ -90,6 +90,7 @@ inline Result<Field<double>> derivative(const Field<double>& f, std::string_view
         const std::optional<F>& db = arity(n.op) > 1 ? d[n.b] : d[self];
         switch (n.op) {
             case Op::Symbol:
+            case Op::At:   // a named vector is an input like a symbol: d/dx x[c] = 1 at every instance
                 if (n.name == x) d[i] = F(1.0);
                 break;
             case Op::Add: d[i] = sum(da, db); break;
@@ -110,6 +111,7 @@ inline Result<Field<double>> derivative(const Field<double>& f, std::string_view
                            db ? std::optional<F>(detail::times(value(self) * log(value(n.a)), *db)) : std::nullopt);
                 break;
             case Op::Gather: break;   // constant between the steps of its index
+            case Op::MatVec: case Op::Pick: case Op::Wkv: case Op::Sum: break;   // their weights are data and their vector is not a symbol; a layer's adjoint is the transposed MatVec, written by its caller
             case Op::Noise:
             case Op::Net:
                 if (d[n.a] || d[n.b] || d[n.c])

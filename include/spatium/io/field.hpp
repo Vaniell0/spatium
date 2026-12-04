@@ -363,6 +363,41 @@ enum class Op : std::uint8_t {
     // and does not lower: what it means is not yet decided, and no plain-data form can say so.
     Symbol,
 
+    // One row of a dense layer, sum_j W[row][j] x[j]: the row in `k`, the input count in `n_in`,
+    // the whole matrix in `weights` (row-major, rows * n_in numbers) and the input vector's name
+    // in `name`. The op reads two pieces of data, not two children: the weights are numbers the op
+    // reads, for the reason Net's are, and the vector is a named input a caller sets on the
+    // evaluation (FieldInputs::vec), as a symbol's value is set by `bind`. Lowered, the matrix is a
+    // buffer and the vector another, so a layer trained further, or applied to another input, is
+    // the same program. Written as scalar ops it would be rows * n_in symbol reads, each a load
+    // from a buffer: measured on an integrated GPU at 0.35 ms and a 37 000-line shader for one
+    // 96 x 96 layer (a probe outside this repository). Its derivative in a symbol is zero;
+    // the transpose of a layer is the caller's to write, as another MatVec over the transposed
+    // matrix.
+    MatVec,
+
+    // Two reads at the instance's index, `id`: `At` the vector's entry `vec[id]` (the vector named in
+    // `name`, as a MatVec's), `Pick` the parameter vector's entry `weights[id]`. Together with MatVec
+    // they are how an elementwise op over channels is written as one scalar field: a kernel sets
+    // the instance to the channel (`FieldInputs::id`, `gl_GlobalInvocationID` on a device), the
+    // weights are data, and the op is one load. Zero children; their derivative in a symbol is zero.
+    At, Pick,
+
+    // One head's WKV update and read, `S' = S diag(w) - (S kk)(kk av)^T + v k^T`, `out = S' r`, as one scalar
+    // field an invocation evaluates for one entry: with the instance `id` the row `vi` it reads `out[vi]`,
+    // with `k` = 1 and `id` = vi * N + ki it reads the state entry `S'[vi][ki]`, which the kernel writes
+    // back. The seven vectors are named, in `names`: S (N x N), then w, kk, av, v, k, r (N each), all at
+    // `field_vec_base` heads into their buffers. N is `n_in`. Zero children; the order of its sums is the
+    // body's own (`Body::time_mix`), so the interpreter is the host bit for bit.
+    Wkv,
+
+    // A reduction over the named vector: the sum of its `n_in` entries at the row (`field_vec_base`), or, with
+    // `name2` set, of their squared distances from the second vector's entry at the head -- the mean and the
+    // variance a layer norm takes, each as one field, the sums in the body's own order. The instance is not
+    // read and the row is a head: one invocation a head writes one value, and a per-channel op reads it with
+    // `Field::at_head`. Zero children.
+    Sum,
+
     // One child: its size, |x|. A calculator's question writes it as often as a square root, and
     // with only min and max it read max(x, -x) on the page; it is total, and one instruction on
     // every target.
@@ -427,6 +462,11 @@ inline const char* op_name(Op o) {
         case Op::Log:    return "Log";
         case Op::Exp:    return "Exp";
         case Op::Symbol: return "Symbol";
+        case Op::MatVec: return "MatVec";
+        case Op::At:     return "At";
+        case Op::Pick:   return "Pick";
+        case Op::Wkv:    return "Wkv";
+        case Op::Sum:    return "Sum";
         case Op::Abs:    return "Abs";
         case Op::Net:    return "Net";
         case Op::Pow:    return "Pow";
@@ -449,6 +489,12 @@ inline std::uint32_t arity(Op o) {
     return is_binary(o) ? 2 : 0;
 }
 
+// The seven vectors a Wkv reads, in order: S, w, kk, av, v, k, r; see Op::Wkv.
+struct WkvNames {
+    std::string s, w, kk, av, v, k, r;
+    bool operator==(const WkvNames&) const = default;
+};
+
 template<Scalar T = double>
 struct FieldOp {
     Op op = Op::Const;
@@ -467,11 +513,16 @@ struct FieldOp {
     // children never has a number in a slot that means "child".
     std::uint32_t k = 0;
 
+    // MatVec: its input count, `n_in`. Zero for every other op.
+    std::uint32_t n_in = 0;
+
     // Gather: the table. Shared for the reason `noise` is.
     std::shared_ptr<const std::vector<Vec<T, 3>>> table;
 
-    // Net: its weights, in `TanhNet`'s order. Shared for the reason `noise` is.
+    // Net: its weights, in `TanhNet`'s order. MatVec: its whole matrix, row-major. Shared for the reason `noise` is.
     std::shared_ptr<const std::vector<T>> weights;
+    // Wkv: the seven names; see Op::Wkv. Shared for the reason `noise` is.
+    std::shared_ptr<const WkvNames> names;
 
     // Opaque leaf. The callable itself, plus what can be known about it
     // without asking the user for a name.
@@ -503,8 +554,11 @@ struct FieldOp {
     // of a field keeps the identity of its leaves.
     std::uint64_t serial = 0;
 
-    // Symbol: the name. Empty for every other op, so it costs a copy of an empty string.
+    // Symbol: the name. MatVec, At: the name of the vector it reads. Empty for every other op, so it costs a copy of
+    // an empty string.
     std::string name;
+    // Sum: the vector whose first entry is the centre; empty for an uncentred sum.
+    std::string name2;
 };
 
 // What a field can read. A surface field reads (u, v) and nothing else;
@@ -512,6 +566,14 @@ struct FieldOp {
 // an instance, the point it started from and the point being coloured.
 // One record rather than a growing argument list, for the reason
 // `MotionEnv` is one.
+// A named vector an evaluation hands the field; see FieldInputs::named.
+template<Scalar T = double>
+struct NamedVec {
+    std::string_view name;
+    const T* data = nullptr;
+    std::size_t size = 0;
+};
+
 template<Scalar T = double>
 struct FieldInputs {
     T u{}, v{};
@@ -519,13 +581,38 @@ struct FieldInputs {
     Vec<T, 3> origin{};
     Vec<T, 3> p{};
     Vec<T, 4> x{};   // a point of spacetime, for a metric; see Op::Coord
+    // The vectors the root reads by name (`At`, `MatVec`): `named_count` records, each a name and its numbers.
+    // A name that is not among them reads NaN, as an unbound symbol does.
+    const NamedVec<T>* named = nullptr;
+    std::size_t named_count = 0;
+
+    // The one vector a root reads by no name in particular: the first program built this way took a
+    // single vector, and its checks still pass one. A named one wins.
+    const T* vec = nullptr;
+    std::size_t vec_size = 0;
+    // Which row of a scan the vectors are on: a Wkv reads it as the head, as `field_vec_base` on a device.
+    std::size_t vec_row = 0;
+
+    // The numbers of the vector called `name`, and how many there are; (nullptr, 0) when there is none.
+    constexpr std::pair<const T*, std::size_t> vector(std::string_view name) const {
+        for (std::size_t i = 0; i < named_count; ++i)
+            if (name == named[i].name) return {named[i].data, named[i].size};
+        return {vec, vec_size};
+    }
 };
+
 
 // Reaches into a Field's pool so a test can assemble one the public
 // builders cannot: with an op nothing reads, or with equal ops left in.
 // Declared here, defined only where it is used.
 template<Scalar T>
 struct FieldPoolAccess;
+
+// `Op::MatVec`'s `k` when the row is the caller's: a layer as one op, the row the instance's index
+// (`FieldInputs::id`, `field_id` in a module), so a kernel of a layer is one function whatever its width.
+// `matvec` writes one row and a program is one function a row; this form is the one a kernel wants, because
+// the code a shader carries is its price on a device whose instruction cache is small.
+inline constexpr std::uint32_t kMatVecRow = 0xFFFFFFFFu;
 
 template<Scalar T = double>
 class Field {
@@ -602,6 +689,100 @@ public:
         f.ops_.clear();
         f.push(Op::Symbol);
         f.ops_.back().name = std::move(name);
+        return f;
+    }
+
+    // One row of a dense layer over the named vector; see Op::MatVec. `weights` holds the whole
+    // matrix, row-major, rows * n_in numbers.
+    static Result<Field> matvec(std::string vec, std::uint32_t n_in, std::uint32_t row,
+                                std::shared_ptr<const std::vector<T>> weights) {
+        if (!weights || n_in == 0 || weights->size() % n_in != 0 || row >= weights->size() / n_in)
+            return std::unexpected(Error(ErrorCode::InvalidArgument, std::format(
+                "matvec: row {} of a matrix with {} weights and {} inputs; the weights are rows x inputs, row-major",
+                row, weights ? weights->size() : 0, n_in)));
+        Field f;
+        f.ops_.clear();
+        f.push(Op::MatVec);
+        f.ops_.back().k = row;
+        f.ops_.back().n_in = n_in;
+        f.ops_.back().name = std::move(vec);
+        f.ops_.back().weights = std::move(weights);
+        return f;
+    }
+
+    // The whole layer, one row a caller: the row is the instance's index, so one program of C channels is one
+    // function and not C of them (see kMatVecRow). `weights` holds the matrix as `matvec`'s does; it is stored
+    // transposed, inputs x rows, because a warp reads one weight a row at one step of the loop and the rows of a
+    // thread's step are then consecutive numbers -- measured 0.135 against 0.017 ms a 96 x 96 layer on 64 rows
+    // (a shape probe outside this repository).
+    static Result<Field> matvec_rows(std::string vec, std::uint32_t n_in,
+                                     std::shared_ptr<const std::vector<T>> weights) {
+        if (!weights || n_in == 0 || weights->size() % n_in != 0)
+            return std::unexpected(Error(ErrorCode::InvalidArgument, std::format(
+                "matvec_rows: {} weights and {} inputs; the weights are rows x inputs, row-major",
+                weights ? weights->size() : 0, n_in)));
+        const std::size_t rows = weights->size() / n_in;
+        auto t = std::make_shared<std::vector<T>>(weights->size());
+        for (std::size_t r = 0; r < rows; ++r)
+            for (std::size_t c = 0; c < n_in; ++c) (*t)[c * rows + r] = (*weights)[r * n_in + c];
+        Field f;
+        f.ops_.clear();
+        f.push(Op::MatVec);
+        f.ops_.back().k = kMatVecRow;
+        f.ops_.back().n_in = n_in;
+        f.ops_.back().name = std::move(vec);
+        f.ops_.back().weights = std::move(t);
+        return f;
+    }
+
+    // The vector's entry at the instance's index; see Op::At.
+    static Field at(std::string vec) {
+        Field f;
+        f.ops_.clear();
+        f.push(Op::At);
+        f.ops_.back().name = std::move(vec);
+        return f;
+    }
+
+    // The vector's entry for the head of a per-channel op: the row `vec_row` and the instance `id` place a
+    // channel of N a head, and the value read is the head's -- what a `Sum` over that head wrote: `(vec_row + id) / n_in`.
+    static Field at_head(std::string vec, std::uint32_t n_in) {
+        Field f = at(std::move(vec));
+        f.ops_[0].k = 1;
+        f.ops_[0].n_in = n_in;
+        return f;
+    }
+
+    // A parameter vector's entry at the instance's index; see Op::Pick.
+    static Field pick(std::shared_ptr<const std::vector<T>> weights) {
+        Field f;
+        f.ops_.clear();
+        f.push(Op::Pick);
+        f.ops_.back().weights = std::move(weights);
+        return f;
+    }
+
+    // One head's WKV update and read; see Op::Wkv. `state` false reads `out[vi]` at the instance, true the
+    // state entry `S'[vi][ki]` at the instance vi * N + ki.
+    static Field wkv(std::shared_ptr<const WkvNames> names, std::uint32_t n_in, bool state = false) {
+        Field f;
+        f.ops_.clear();
+        f.push(Op::Wkv);
+        f.ops_.back().k = state ? 1u : 0u;
+        f.ops_.back().n_in = n_in;
+        f.ops_.back().names = std::move(names);
+        return f;
+    }
+
+    // A reduction over the vector called `vec`; see Op::Sum. With `centre` the sum of squared distances from
+    // the first entry of the vector called `centre`, without it the plain sum.
+    static Field sum(std::string vec, std::uint32_t n_in, std::string centre = {}) {
+        Field f;
+        f.ops_.clear();
+        f.push(Op::Sum);
+        f.ops_.back().name = std::move(vec);
+        f.ops_.back().name2 = std::move(centre);
+        f.ops_.back().n_in = n_in;
         return f;
     }
 
@@ -1052,6 +1233,40 @@ public:
                         if (n.serial == 0) return false;
                         rec.push_back(n.serial);
                         break;
+                    case Op::Sum:
+                        for (const auto& name : {n.name, n.name2}) {
+                            rec.push_back(name.size());
+                            for (unsigned char ch : name) rec.push_back(ch);
+                        }
+                        break;
+                    case Op::Wkv:
+                        if (!n.names) return false;
+                        rec.push_back(n.n_in);
+                        rec.push_back(n.k);
+                        for (const auto& name : {n.names->s, n.names->w, n.names->kk, n.names->av, n.names->v, n.names->k, n.names->r}) {
+                            rec.push_back(name.size());
+                            for (unsigned char ch : name) rec.push_back(ch);
+                        }
+                        break;
+                    case Op::At:
+                        rec.push_back(n.k);
+                        rec.push_back(n.n_in);
+                        rec.push_back(n.name.size());
+                        for (unsigned char ch : n.name) rec.push_back(ch);
+                        break;
+                    case Op::Pick:
+                        if (!n.weights) return false;
+                        rec.push_back(n.weights->size());
+                        for (const auto& w : *n.weights) rec.push_back(bits_of(w));
+                        break;
+                    case Op::MatVec:
+                        if (!n.weights) return false;
+                        rec.push_back(n.n_in);
+                        rec.push_back(n.weights->size());
+                        for (const auto& w : *n.weights) rec.push_back(bits_of(w));
+                        rec.push_back(n.name.size());
+                        for (unsigned char ch : n.name) rec.push_back(ch);
+                        break;
                     case Op::Symbol:
                         rec.push_back(n.name.size());
                         for (unsigned char ch : n.name) rec.push_back(ch);
@@ -1125,6 +1340,33 @@ private:
             case Op::Opaque:
                 h = detail::id_mix(h, n.serial);
                 break;
+            case Op::Sum:
+                for (const auto& name : {n.name, n.name2})
+                    for (unsigned char ch : name) h = detail::id_mix(h, ch);
+                break;
+            case Op::Wkv:
+                h = detail::id_mix(h, n.n_in);
+                h = detail::id_mix(h, n.k);
+                if (n.names)
+                    for (const auto& name : {n.names->s, n.names->w, n.names->kk, n.names->av, n.names->v, n.names->k, n.names->r})
+                        for (unsigned char ch : name) h = detail::id_mix(h, ch);
+                break;
+            case Op::At:
+                h = detail::id_mix(h, n.k);
+                h = detail::id_mix(h, n.n_in);
+                for (unsigned char ch : n.name) h = detail::id_mix(h, ch);
+                break;
+            case Op::Pick:
+                if (n.weights)
+                    for (const auto& w : *n.weights) h = detail::id_mix(h, bits_of(w));
+                break;
+            case Op::MatVec:
+                h = detail::id_mix(h, n.n_in);
+                if (n.weights) {
+                    h = detail::id_mix(h, n.weights->size());
+                    for (const auto& w : *n.weights) h = detail::id_mix(h, bits_of(w));
+                }
+                break;
             case Op::Symbol:
                 h = detail::id_mix(h, n.name.size());
                 for (unsigned char ch : n.name) h = detail::id_mix(h, ch);
@@ -1189,6 +1431,25 @@ private:
         if (n.op == Op::Const) h = mix(h, bits_of(n.value));
         if (n.op == Op::Symbol)
             for (unsigned char ch : n.name) h = mix(h, ch);
+        if (n.op == Op::Sum)
+            for (const auto& name : {n.name, n.name2}) for (unsigned char ch : name) h = mix(h, ch);
+        if (n.op == Op::Wkv && n.names) {
+            h = mix(h, n.n_in);
+            h = mix(h, n.k);
+            for (const auto& name : {n.names->s, n.names->w, n.names->kk, n.names->av, n.names->v, n.names->k, n.names->r})
+                for (unsigned char ch : name) h = mix(h, ch);
+        }
+        if (n.op == Op::At) { h = mix(h, n.k); h = mix(h, n.n_in); for (unsigned char ch : n.name) h = mix(h, ch); }
+        if (n.op == Op::Pick) {
+            h = mix(h, n.weights->size());
+            for (const auto& w : *n.weights) h = mix(h, bits_of(w));
+        }
+        if (n.op == Op::MatVec) {
+            h = mix(h, n.n_in);
+            h = mix(h, n.weights->size());
+            for (const auto& w : *n.weights) h = mix(h, bits_of(w));
+            for (unsigned char ch : n.name) h = mix(h, ch);
+        }
         if (n.op == Op::Noise) {
             std::uint64_t w[4];
             std::memcpy(w, n.noise->permutation().data(), sizeof w);
@@ -1217,6 +1478,27 @@ private:
                 return same_number(n.value, e.value);
             case Op::Symbol:
                 return n.name == e.name;
+            case Op::At:
+                return n.name == e.name && n.k == e.k && n.n_in == e.n_in;
+            case Op::Wkv:
+                return n.n_in == e.n_in && n.k == e.k && n.names && e.names && *n.names == *e.names;
+            case Op::Sum:
+                return n.name == e.name && n.name2 == e.name2;
+            case Op::Pick: {
+                if (!n.weights || !e.weights) return n.weights == e.weights;
+                if (n.weights->size() != e.weights->size()) return false;
+                for (std::size_t i = 0; i < n.weights->size(); ++i)
+                    if (!same_number((*n.weights)[i], (*e.weights)[i])) return false;
+                return true;
+            }
+            case Op::MatVec: {
+                if (n.name != e.name || n.n_in != e.n_in || n.k != e.k || !n.weights || !e.weights) return false;
+                if (n.weights == e.weights) return true;
+                if (n.weights->size() != e.weights->size()) return false;
+                for (std::size_t i = 0; i < n.weights->size(); ++i)
+                    if (!same_number((*n.weights)[i], (*e.weights)[i])) return false;
+                return true;
+            }
             case Op::Noise:
                 return n.noise == e.noise || n.noise->permutation() == e.noise->permutation();
             case Op::Gather: {
@@ -1345,6 +1627,66 @@ private:
                 case Op::Exp:    { using std::exp; s[i] = exp(s[n.a]); break; }
                 case Op::Opaque: s[i] = n.fn(in.u, in.v); break;
                 case Op::Coord:  s[i] = in.x[n.k]; break;
+                case Op::At: {
+                    const auto [v, size] = in.vector(n.name);
+                    const std::size_t at = n.k ? (in.vec_row + in.id) / n.n_in : in.id;   // a head's value, or the instance's entry
+                    s[i] = v && at < size ? v[at] : unbound();
+                    break;
+                }
+                case Op::Pick: s[i] = n.weights && in.id < n.weights->size() ? (*n.weights)[in.id] : unbound(); break;
+                case Op::Sum: {
+                    const auto [x, size] = in.vector(n.name);
+                    const auto [c, csize] = in.vector(n.name2);
+                    const std::size_t base = in.vec_row * n.n_in;
+                    const bool centred = !n.name2.empty();
+                    if (!x || base + n.n_in > size || (centred && (!c || in.vec_row >= csize))) { s[i] = unbound(); break; }
+                    const T m = centred ? c[in.vec_row] : T{};
+                    T acc{};
+                    for (std::uint32_t j = 0; j < n.n_in; ++j) acc = acc + (centred ? (x[base + j] - m) * (x[base + j] - m) : x[base + j]);
+                    s[i] = acc;
+                    break;
+                }
+                case Op::Wkv: {
+                    const T* v[7]{};
+                    std::size_t size[7]{};
+                    for (int q = 0; q < 7; ++q)
+                        std::tie(v[q], size[q]) = in.vector(q == 0 ? n.names->s : q == 1 ? n.names->w : q == 2 ? n.names->kk :
+                                                        q == 3 ? n.names->av : q == 4 ? n.names->v : q == 5 ? n.names->k : n.names->r);
+                    const std::uint32_t N = n.n_in;
+                    const std::size_t head = in.vec_row;   // the head, as `field_vec_base` on a device
+                    bool all = v[0] && head * N * N + N * N <= size[0];
+                    for (int q = 1; q < 7 && all; ++q) all = v[q] && head * N + N <= size[q];
+                    if (!all) { s[i] = unbound(); break; }
+                    const T* S = v[0] + head * N * N;
+                    const T* w = v[1] + head * N; const T* kk = v[2] + head * N; const T* av = v[3] + head * N;
+                    const T* vv = v[4] + head * N; const T* k = v[5] + head * N; const T* r = v[6] + head * N;
+                    const std::uint32_t vi = n.k ? in.id / N : in.id;
+                    if (vi >= N) { s[i] = unbound(); break; }
+                    T sk{};
+                    for (std::uint32_t ki = 0; ki < N; ++ki) sk = sk + S[std::size_t(vi) * N + ki] * kk[ki];
+                    auto entry = [&](std::uint32_t ki) {
+                        return S[std::size_t(vi) * N + ki] * w[ki] - sk * kk[ki] * av[ki] + vv[vi] * k[ki];
+                    };
+                    if (n.k) { s[i] = entry(in.id % N); break; }
+                    T sum{};
+                    for (std::uint32_t ki = 0; ki < N; ++ki) sum = sum + entry(ki) * r[ki];
+                    s[i] = sum;
+                    break;
+                }
+                case Op::MatVec: {
+                    const auto [v, size] = in.vector(n.name);
+                    if (!v || size < n.n_in) { s[i] = unbound(); break; }
+                    T acc{};
+                    const auto& w = *n.weights;
+                    if (n.k == kMatVecRow) {   // the row is the instance's, and the matrix is stored transposed
+                        const std::size_t rows = w.size() / n.n_in, row = in.id < rows ? in.id : rows - 1;
+                        for (std::uint32_t j = 0; j < n.n_in; ++j) acc = acc + w[std::size_t(j) * rows + row] * v[j];
+                    } else {
+                        for (std::uint32_t j = 0; j < n.n_in; ++j) acc = acc + w[std::size_t(n.k) * n.n_in + j] * v[j];
+                    }
+                    s[i] = acc;
+                    break;
+                }
                 case Op::Symbol: s[i] = unbound(); break;
                 case Op::Abs:    { using std::abs; s[i] = abs(s[n.a]); break; }
                 case Op::Net: {
