@@ -52,6 +52,9 @@ struct GlslModule {
     std::vector<float> points;
     std::vector<std::string> symbols;
     std::vector<float> weights;   // every Net's, back to back: `field_weights` in an ES module
+    // Blocks equal to one already in the module are shared by default. A module whose weights change between runs (a net being trained) turns this off:
+    // which blocks are equal then no longer decides the offsets, so the same programs emit the same code for every set of weights, and no search is paid.
+    bool share_blocks = true;
     // The named vectors the module's programs read (`At`, `MatVec`), each once, and the widest a MatVec reads
     // of each. A Vulkan module binds the i-th at `vec_binding + i`, as `field_vec_i`; an ES module reads it
     // as a uniform array of that size.
@@ -401,13 +404,13 @@ inline Result<GlslBases> append_data(GlslModule& m, const PodField<double>& data
     b.vecs = std::move(out.vecs);
     b.wkvs = std::move(out.wkvs);
     b.sums = std::move(out.sums);
-    auto pa = find_block(m.perm, perm, kNoiseTableBytes);
+    auto pa = m.share_blocks ? find_block(m.perm, perm, kNoiseTableBytes) : std::ptrdiff_t(-1);
     if (pa < 0) { pa = static_cast<std::ptrdiff_t>(m.perm.size()); m.perm.insert(m.perm.end(), perm.begin(), perm.end()); }
-    auto qa = find_block(m.points, pts, 3);
+    auto qa = m.share_blocks ? find_block(m.points, pts, 3) : std::ptrdiff_t(-1);
     if (qa < 0) { qa = static_cast<std::ptrdiff_t>(m.points.size()); m.points.insert(m.points.end(), pts.begin(), pts.end()); }
     std::vector<float> ws;
     for (auto x : data.weights) ws.push_back(static_cast<float>(x));
-    auto wa = find_block(m.weights, ws, 1);
+    auto wa = m.share_blocks ? find_block(m.weights, ws, 1) : std::ptrdiff_t(-1);
     if (wa < 0) { wa = static_cast<std::ptrdiff_t>(m.weights.size()); m.weights.insert(m.weights.end(), ws.begin(), ws.end()); }
     b.weights = static_cast<std::uint32_t>(wa);
     b.perm = static_cast<std::uint32_t>(pa);
