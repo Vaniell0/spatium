@@ -140,6 +140,7 @@ add_executable(spatium_tests
     test_spacetime_scene.cpp
     test_chart.cpp
     test_rsc_graph.cpp
+    test_dual_n.cpp
     test_answer_synthesis.cpp
     test_answer_query.cpp
     test_answer_respond.cpp

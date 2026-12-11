@@ -430,7 +430,7 @@ template<std::size_t N = 2>
 Candidate enclosed_system(const std::vector<Expr>& equations, const std::vector<std::string>& unknowns, Evaluation& out) {
     namespace bd = spatium::io::build;
     using I = spatium::Interval<double>;
-    using D = spatium::Dual<I>;
+    using D = spatium::DualN<I, N>;   // the Jacobian on a box in one pass
     Candidate c{Route::Enclosed, 0, {}, {}, Arithmetic::Double, {}};
     if constexpr (N > 4) {
         c.refused = "a system of more than four unknowns";

@@ -27,6 +27,7 @@ export import :models_tree;
 export import :analysis_optimize;
 export import :analysis_parameter_free;
 export import :dual;
+export import :dual_n;
 export import :ode;
 export import :linear_solve;
 export import :calculus;
