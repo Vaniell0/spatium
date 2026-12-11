@@ -10,6 +10,7 @@
 #include <limits>
 #include <numbers>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace symmetry {
@@ -19,13 +20,24 @@ using spatium::Vec;
 
 // ── gradient: the exact derivative through Dual against central differences ──
 //
-// The bound is the central difference's own: a step of cbrt(eps) leaves a truncation of
-// order h^2 f''' and a rounding of order eps / h, both near 1e-11 for this f; 1e-9 of the
-// size of the gradient is the promise, and the worst distance measured is 6e-11 of it.
+// The bound is the central difference's own (spatium::central_difference): the two differences at
+// h and h/2 say how far the second may be off, and the rounding of the evaluations is added; Dual's
+// derivative is exact to rounding, so the difference's bound is the pair's.
 template<class T>
 T gradient_test_function(const Vec<T, 3>& x) {
     using std::sin; using std::exp;
     return sin(x[0] * x[1]) + exp(x[2]) * x[0];
+}
+
+// the gradient by central differences along each axis, and the norm of the axes' bounds
+std::pair<Vec<double, 3>, double> differences(const Vec<double, 3>& x) {
+    Vec<double, 3> g{}, b{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        const double h = 1e-3 * std::max(1.0, std::abs(x[k]));
+        const auto d = spatium::central_difference([&](double s) { Vec<double, 3> y = x; y[k] += s; return gradient_test_function(y); }, h);
+        g[k] = d.value, b[k] = d.bound;
+    }
+    return {g, b.norm()};
 }
 
 inline Entry gradient_dual_against_differences(std::size_t n = 2000) {
@@ -36,19 +48,9 @@ inline Entry gradient_dual_against_differences(std::size_t n = 2000) {
             [](const Vec<double, 3>& x) {
                 return spatium::gradient([](const Vec<spatium::Dual<double>, 3>& v) { return gradient_test_function(v); }, x);
             },
-            [](const Vec<double, 3>& x) {
-                const double h = std::cbrt(std::numeric_limits<double>::epsilon());
-                Vec<double, 3> g{};
-                for (std::size_t k = 0; k < 3; ++k) {
-                    Vec<double, 3> hi = x, lo = x;
-                    const double step = h * std::max(1.0, std::abs(x[k]));
-                    hi[k] += step; lo[k] -= step;
-                    g[k] = (gradient_test_function(hi) - gradient_test_function(lo)) / (2 * step);
-                }
-                return g;
-            },
+            [](const Vec<double, 3>& x) { return differences(x).first; },
             [](const Vec<double, 3>& a, const Vec<double, 3>& b) { return (a - b).norm(); },
-            [](const Vec<double, 3>& x) { return 1e-9 * (1.0 + spatium::gradient([](const Vec<spatium::Dual<double>, 3>& v) { return gradient_test_function(v); }, x).norm()); });
+            [](const Vec<double, 3>& x) { return differences(x).second; });
     }};
 }
 
