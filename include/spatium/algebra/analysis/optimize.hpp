@@ -7,6 +7,8 @@
 #  include <cmath>
 #  include <cstddef>
 #  include <cstdint>
+#  include <span>
+#  include <vector>
 #endif
 
 SPATIUM_EXPORT namespace spatium::inline algebra {
@@ -58,6 +60,55 @@ template <std::size_t N, Scalar T = double> struct Adam {
     }
 };
 
+// The orthogonal factor of the R by C matrix g (row-major), approached as Muon does: g over its Frobenius norm plus
+// `epsilon`, then five steps of the quintic Newton-Schulz iteration X <- a X + (b A + c A^2) X, A = X X^T, (a, b, c) =
+// (3.4445, -4.7750, 2.0315), worked on the wide orientation so the products are min(R, C) square. Its singular values
+// land in about (0.5, 1.5), its directions kept. The shape is given when it runs, so a model whose sizes are read from a
+// file takes it; `Muon<N, R, C>` calls it at a shape fixed at compile time.
+template<Scalar T>
+std::vector<T> orthogonalized(std::span<const T> g, std::size_t R, std::size_t C, T epsilon) {
+    using std::sqrt;
+    const bool tall = R > C;
+    const std::size_t m = tall ? C : R, n = tall ? R : C;
+    std::vector<T> x(m * n);
+    T norm{0};
+    for (std::size_t i = 0; i < R; ++i)
+        for (std::size_t j = 0; j < C; ++j) {
+            const T v = g[i * C + j];
+            x[tall ? j * n + i : i * n + j] = v;
+            norm = norm + v * v;
+        }
+    norm = sqrt(norm) + epsilon;
+    for (T& v : x) v = v / norm;
+    const T a{3.4445}, b{-4.7750}, c{2.0315};
+    std::vector<T> A(m * m), B(m * m), next(m * n);
+    for (int k = 0; k < 5; ++k) {
+        for (std::size_t i = 0; i < m; ++i)
+            for (std::size_t j = 0; j < m; ++j) {
+                T s{0};
+                for (std::size_t t = 0; t < n; ++t) s = s + x[i * n + t] * x[j * n + t];
+                A[i * m + j] = s;
+            }
+        for (std::size_t i = 0; i < m; ++i)
+            for (std::size_t j = 0; j < m; ++j) {
+                T aa{0};
+                for (std::size_t t = 0; t < m; ++t) aa = aa + A[i * m + t] * A[t * m + j];
+                B[i * m + j] = b * A[i * m + j] + c * aa;
+            }
+        for (std::size_t i = 0; i < m; ++i)
+            for (std::size_t j = 0; j < n; ++j) {
+                T bx{0};
+                for (std::size_t t = 0; t < m; ++t) bx = bx + B[i * m + t] * x[t * n + j];
+                next[i * n + j] = a * x[i * n + j] + bx;
+            }
+        x.swap(next);
+    }
+    std::vector<T> out(R * C);
+    for (std::size_t i = 0; i < R; ++i)
+        for (std::size_t j = 0; j < C; ++j) out[i * C + j] = x[tall ? j * n + i : i * n + j];
+    return out;
+}
+
 // Muon (Keller Jordan 2024, github.com/KellerJordan/Muon, `muon.py`, which this follows): for a
 // matrix of parameters, the step is the gradient's momentum made orthogonal -- its singular values
 // moved to about 1, its directions kept -- so a weight matrix moves as much along a rarely seen
@@ -98,46 +149,11 @@ template <std::size_t N, std::size_t R, std::size_t C, Scalar T = double> struct
         }
     }
 
-    // The orthogonal factor of the R by C matrix g, approached; worked as the wide m by n one, m <= n,
-    // so the products are m by m.
+    // the factor above, at this matrix's shape
     static std::array<T, R * C> orthogonalized(const std::array<T, R * C>& g, T epsilon) {
-        using std::sqrt;
-        constexpr bool tall = R > C;
-        constexpr std::size_t m = tall ? C : R, n = tall ? R : C;
-        std::array<T, m * n> x;
-        T norm{0};
-        for (std::size_t i = 0; i < R; ++i)
-            for (std::size_t j = 0; j < C; ++j) {
-                const T v = g[i * C + j];
-                x[tall ? j * n + i : i * n + j] = v;
-                norm = norm + v * v;
-            }
-        norm = sqrt(norm) + epsilon;
-        for (T& v : x) v = v / norm;
-        const T a{3.4445}, b{-4.7750}, c{2.0315};
-        for (int k = 0; k < 5; ++k) {
-            std::array<T, m * m> A{}, B{};
-            for (std::size_t i = 0; i < m; ++i)
-                for (std::size_t j = 0; j < m; ++j)
-                    for (std::size_t t = 0; t < n; ++t) A[i * m + j] = A[i * m + j] + x[i * n + t] * x[j * n + t];
-            for (std::size_t i = 0; i < m; ++i)
-                for (std::size_t j = 0; j < m; ++j) {
-                    T aa{0};
-                    for (std::size_t t = 0; t < m; ++t) aa = aa + A[i * m + t] * A[t * m + j];
-                    B[i * m + j] = b * A[i * m + j] + c * aa;
-                }
-            std::array<T, m * n> next;
-            for (std::size_t i = 0; i < m; ++i)
-                for (std::size_t j = 0; j < n; ++j) {
-                    T bx{0};
-                    for (std::size_t t = 0; t < m; ++t) bx = bx + B[i * m + t] * x[t * n + j];
-                    next[i * n + j] = a * x[i * n + j] + bx;
-                }
-            x = next;
-        }
+        const std::vector<T> o = algebra::orthogonalized<T>(std::span<const T>(g), R, C, epsilon);
         std::array<T, R * C> out;
-        for (std::size_t i = 0; i < R; ++i)
-            for (std::size_t j = 0; j < C; ++j) out[i * C + j] = x[tall ? j * n + i : i * n + j];
+        for (std::size_t i = 0; i < R * C; ++i) out[i] = o[i];
         return out;
     }
 };

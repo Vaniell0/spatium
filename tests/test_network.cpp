@@ -11,6 +11,7 @@
 #include <spatium/algebra/models/network.hpp>
 #include <spatium/statistics/fit.hpp>
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -130,6 +131,31 @@ TEST_CASE("Muon's step of a matrix is orthogonal, and does not see the gradient'
     for (double& v : scaled) v *= 1000;
     const auto o2 = Muon<18, 6, 3>::orthogonalized(scaled, 1e-7);
     for (std::size_t i = 0; i < 18; ++i) CHECK_THAT(o2[i], WithinAbs(o[i], 1e-7));   // the 1e-7 beside the norm, and nothing else
+}
+
+TEST_CASE("the orthogonal factor at a shape known only when it runs", "[network][muon]") {
+    // a 3 by 6 and a 6 by 3 matrix as vectors: the factor's rows (wide) or columns (tall) near orthonormal
+    std::mt19937_64 rng(3);
+    std::normal_distribution<double> n(0, 1);
+    std::vector<double> g(18);
+    for (double& v : g) v = n(rng);
+    for (auto [R, C] : {std::pair<std::size_t, std::size_t>{3, 6}, {6, 3}}) {
+        const std::vector<double> o = orthogonalized<double>(g, R, C, 1e-7);
+        const std::size_t m = std::min(R, C);
+        for (std::size_t a = 0; a < m; ++a)
+            for (std::size_t b = 0; b < m; ++b) {
+                double s = 0;
+                for (std::size_t k = 0; k < std::max(R, C); ++k)
+                    s += R < C ? o[a * C + k] * o[b * C + k] : o[k * C + a] * o[k * C + b];
+                if (a == b) CHECK((s > 0.25 && s < 2.25));   // a singular value in about (0.5, 1.5), squared
+                else CHECK(std::abs(s) < 0.5);
+            }
+    }
+    // the case it must fail: the same numbers read with the other shape are another factor
+    const auto wide = orthogonalized<double>(g, 3, 6, 1e-7), tall = orthogonalized<double>(g, 6, 3, 1e-7);
+    double apart = 0;
+    for (std::size_t i = 0; i < 18; ++i) apart = std::max(apart, std::abs(wide[i] - tall[i]));
+    CHECK(apart > 1e-3);
 }
 
 TEST_CASE("fitted by Muon, the net learns the function it is shown", "[network][fit][muon]") {
