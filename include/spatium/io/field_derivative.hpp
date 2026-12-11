@@ -111,7 +111,7 @@ inline Result<Field<double>> derivative(const Field<double>& f, std::string_view
                            db ? std::optional<F>(detail::times(value(self) * log(value(n.a)), *db)) : std::nullopt);
                 break;
             case Op::Gather: break;   // constant between the steps of its index
-            case Op::MatVec: case Op::Pick: case Op::Wkv: case Op::Sum: break;   // their weights are data and their vector is not a symbol; a layer's adjoint is the transposed MatVec, written by its caller
+            case Op::MatVec: case Op::Pick: case Op::Kernel: case Op::Sum: break;   // their weights are data and their vector is not a symbol; a layer's adjoint is the transposed MatVec, written by its caller
             case Op::Noise:
             case Op::Net:
                 if (d[n.a] || d[n.b] || d[n.c])

@@ -383,13 +383,12 @@ enum class Op : std::uint8_t {
     // weights are data, and the op is one load. Zero children; their derivative in a symbol is zero.
     At, Pick,
 
-    // One head's WKV update and read, `S' = S diag(w) - (S kk)(kk av)^T + v k^T`, `out = S' r`, as one scalar
-    // field an invocation evaluates for one entry: with the instance `id` the row `vi` it reads `out[vi]`,
-    // with `k` = 1 and `id` = vi * N + ki it reads the state entry `S'[vi][ki]`, which the kernel writes
-    // back. The seven vectors are named, in `names`: S (N x N), then w, kk, av, v, k, r (N each), all at
-    // `field_vec_base` heads into their buffers. N is `n_in`. Zero children; the order of its sums is the
-    // body's own (`Body::time_mix`), so the interpreter is the host bit for bit.
-    Wkv,
+    // An operation over named vectors that the IR does not know, described by its caller (`KernelDef`):
+    // the vectors it reads, its value on the host, and the body of the GLSL function a device calls. One
+    // invocation evaluates it for one entry, at the instance and the row it is given. Two numbers parametrise
+    // it, `n_in` and `k`, which the caller's functions read as they define. Zero children; its derivative in
+    // a symbol is zero. What a model computes that is no field of the library's own lives here, outside it.
+    Kernel,
 
     // A reduction over the named vector: the sum of its `n_in` entries at the row (`field_vec_base`), or, with
     // `name2` set, of their squared distances from the second vector's entry at the head -- the mean and the
@@ -465,7 +464,7 @@ inline const char* op_name(Op o) {
         case Op::MatVec: return "MatVec";
         case Op::At:     return "At";
         case Op::Pick:   return "Pick";
-        case Op::Wkv:    return "Wkv";
+        case Op::Kernel: return "Kernel";
         case Op::Sum:    return "Sum";
         case Op::Abs:    return "Abs";
         case Op::Net:    return "Net";
@@ -489,10 +488,30 @@ inline std::uint32_t arity(Op o) {
     return is_binary(o) ? 2 : 0;
 }
 
-// The seven vectors a Wkv reads, in order: S, w, kk, av, v, k, r; see Op::Wkv.
-struct WkvNames {
-    std::string s, w, kk, av, v, k, r;
-    bool operator==(const WkvNames&) const = default;
+// What a kernel's host function is handed: the numbers of each vector it names, in its order, with their
+// sizes, the instance, the row the vectors are on, and its two parameters.
+template<Scalar T>
+struct KernelArgs {
+    const T* const* vecs = nullptr;
+    const std::size_t* sizes = nullptr;
+    std::size_t count = 0;
+    std::uint32_t id = 0;
+    std::size_t row = 0;
+    std::uint32_t n = 0, k = 0;
+};
+
+// A kernel op's meaning; see Op::Kernel. Identified by `name` and `vecs`: two definitions with one name and
+// one list of vectors are taken to compute the same thing. `host` gives its value in double, `host_f` in
+// float (the fp32 twin of a device); an arithmetic it has no function for reads NaN. `glsl` is the body of
+// `float <fn>(int n, int k)`, where `{0}`, `{1}`, ... stand for the vectors in `vecs` order and
+// `field_id` and `field_vec_base` are in scope.
+inline constexpr std::size_t kMaxKernelVecs = 16;
+struct KernelDef {
+    std::string name;
+    std::vector<std::string> vecs;
+    std::function<double(const KernelArgs<double>&)> host;
+    std::function<float(const KernelArgs<float>&)> host_f;
+    std::string glsl;
 };
 
 template<Scalar T = double>
@@ -521,8 +540,8 @@ struct FieldOp {
 
     // Net: its weights, in `TanhNet`'s order. MatVec: its whole matrix, row-major. Shared for the reason `noise` is.
     std::shared_ptr<const std::vector<T>> weights;
-    // Wkv: the seven names; see Op::Wkv. Shared for the reason `noise` is.
-    std::shared_ptr<const WkvNames> names;
+    // Kernel: its definition; see Op::Kernel. Shared for the reason `noise` is.
+    std::shared_ptr<const KernelDef> kernel;
 
     // Opaque leaf. The callable itself, plus what can be known about it
     // without asking the user for a name.
@@ -590,7 +609,7 @@ struct FieldInputs {
     // single vector, and its checks still pass one. A named one wins.
     const T* vec = nullptr;
     std::size_t vec_size = 0;
-    // Which row of a scan the vectors are on: a Wkv reads it as the head, as `field_vec_base` on a device.
+    // Which row of a scan the vectors are on: a kernel or a Sum reads it as the head, as `field_vec_base` on a device.
     std::size_t vec_row = 0;
 
     // The numbers of the vector called `name`, and how many there are; (nullptr, 0) when there is none.
@@ -600,6 +619,28 @@ struct FieldInputs {
         return {vec, vec_size};
     }
 };
+
+// A kernel op's value at an evaluation: its vectors looked up by name, its host function for this arithmetic.
+// An arithmetic it has no function for, and a vector the evaluation lacks, read NaN, as an unbound symbol does.
+template<Scalar T>
+T run_kernel(const KernelDef& def, const FieldInputs<T>& in, std::uint32_t n, std::uint32_t k) {
+    const T nan = T(std::numeric_limits<double>::quiet_NaN());
+    if constexpr (std::is_same_v<T, double> || std::is_same_v<T, float>) {
+        const auto& fn = [&]() -> const auto& {
+            if constexpr (std::is_same_v<T, double>) return def.host; else return def.host_f;
+        }();
+        if (!fn || def.vecs.size() > kMaxKernelVecs) return nan;
+        std::array<const T*, kMaxKernelVecs> v{};
+        std::array<std::size_t, kMaxKernelVecs> size{};
+        for (std::size_t q = 0; q < def.vecs.size(); ++q) {
+            std::tie(v[q], size[q]) = in.vector(def.vecs[q]);
+            if (!v[q]) return nan;
+        }
+        return fn(KernelArgs<T>{v.data(), size.data(), def.vecs.size(), in.id, in.vec_row, n, k});
+    } else {
+        return nan;
+    }
+}
 
 
 // Reaches into a Field's pool so a test can assemble one the public
@@ -762,15 +803,17 @@ public:
         return f;
     }
 
-    // One head's WKV update and read; see Op::Wkv. `state` false reads `out[vi]` at the instance, true the
-    // state entry `S'[vi][ki]` at the instance vi * N + ki.
-    static Field wkv(std::shared_ptr<const WkvNames> names, std::uint32_t n_in, bool state = false) {
+    // A kernel op with its two parameters; see Op::Kernel.
+    static Result<Field> kernel(std::shared_ptr<const KernelDef> def, std::uint32_t n_in, std::uint32_t k = 0) {
+        if (!def || def->name.empty() || def->vecs.size() > kMaxKernelVecs)
+            return std::unexpected(Error(ErrorCode::InvalidArgument, std::format(
+                "kernel: a definition needs a name and at most {} vectors", kMaxKernelVecs)));
         Field f;
         f.ops_.clear();
-        f.push(Op::Wkv);
-        f.ops_.back().k = state ? 1u : 0u;
+        f.push(Op::Kernel);
+        f.ops_.back().k = k;
         f.ops_.back().n_in = n_in;
-        f.ops_.back().names = std::move(names);
+        f.ops_.back().kernel = std::move(def);
         return f;
     }
 
@@ -1240,13 +1283,14 @@ public:
                             for (unsigned char ch : name) rec.push_back(ch);
                         }
                         break;
-                    case Op::Wkv:
-                        if (!n.names) return false;
+                    case Op::Kernel:
+                        if (!n.kernel) return false;
                         rec.push_back(n.n_in);
                         rec.push_back(n.k);
-                        for (const auto& name : {n.names->s, n.names->w, n.names->kk, n.names->av, n.names->v, n.names->k, n.names->r}) {
-                            rec.push_back(name.size());
-                            for (unsigned char ch : name) rec.push_back(ch);
+                        rec.push_back(n.kernel->vecs.size());
+                        for (const auto* name : kernel_names(n)) {
+                            rec.push_back(name->size());
+                            for (unsigned char ch : *name) rec.push_back(ch);
                         }
                         break;
                     case Op::At:
@@ -1346,12 +1390,13 @@ private:
                 for (const auto& name : {n.name, n.name2})
                     for (unsigned char ch : name) h = detail::id_mix(h, ch);
                 break;
-            case Op::Wkv:
+            case Op::Kernel:
                 h = detail::id_mix(h, n.n_in);
                 h = detail::id_mix(h, n.k);
-                if (n.names)
-                    for (const auto& name : {n.names->s, n.names->w, n.names->kk, n.names->av, n.names->v, n.names->k, n.names->r})
-                        for (unsigned char ch : name) h = detail::id_mix(h, ch);
+                for (const auto* name : kernel_names(n)) {
+                    h = detail::id_mix(h, name->size());
+                    for (unsigned char ch : *name) h = detail::id_mix(h, ch);
+                }
                 break;
             case Op::At:
                 h = detail::id_mix(h, n.k);
@@ -1437,11 +1482,10 @@ private:
             h = mix(h, n.n_in);
             for (const auto& name : {n.name, n.name2}) for (unsigned char ch : name) h = mix(h, ch);
         }
-        if (n.op == Op::Wkv && n.names) {
+        if (n.op == Op::Kernel) {
             h = mix(h, n.n_in);
             h = mix(h, n.k);
-            for (const auto& name : {n.names->s, n.names->w, n.names->kk, n.names->av, n.names->v, n.names->k, n.names->r})
-                for (unsigned char ch : name) h = mix(h, ch);
+            for (const auto* name : kernel_names(n)) { h = mix(h, name->size()); for (unsigned char ch : *name) h = mix(h, ch); }
         }
         if (n.op == Op::At) { h = mix(h, n.k); h = mix(h, n.n_in); for (unsigned char ch : n.name) h = mix(h, ch); }
         if (n.op == Op::Pick) {
@@ -1484,8 +1528,9 @@ private:
                 return n.name == e.name;
             case Op::At:
                 return n.name == e.name && n.k == e.k && n.n_in == e.n_in;
-            case Op::Wkv:
-                return n.n_in == e.n_in && n.k == e.k && n.names && e.names && *n.names == *e.names;
+            case Op::Kernel:
+                return n.n_in == e.n_in && n.k == e.k && n.kernel && e.kernel &&
+                       n.kernel->name == e.kernel->name && n.kernel->vecs == e.kernel->vecs;
             case Op::Sum:
                 return n.n_in == e.n_in && n.name == e.name && n.name2 == e.name2;
             case Op::Pick: {
@@ -1650,33 +1695,7 @@ private:
                     s[i] = acc;
                     break;
                 }
-                case Op::Wkv: {
-                    const T* v[7]{};
-                    std::size_t size[7]{};
-                    for (int q = 0; q < 7; ++q)
-                        std::tie(v[q], size[q]) = in.vector(q == 0 ? n.names->s : q == 1 ? n.names->w : q == 2 ? n.names->kk :
-                                                        q == 3 ? n.names->av : q == 4 ? n.names->v : q == 5 ? n.names->k : n.names->r);
-                    const std::uint32_t N = n.n_in;
-                    const std::size_t head = in.vec_row;   // the head, as `field_vec_base` on a device
-                    bool all = v[0] && head * N * N + N * N <= size[0];
-                    for (int q = 1; q < 7 && all; ++q) all = v[q] && head * N + N <= size[q];
-                    if (!all) { s[i] = unbound(); break; }
-                    const T* S = v[0] + head * N * N;
-                    const T* w = v[1] + head * N; const T* kk = v[2] + head * N; const T* av = v[3] + head * N;
-                    const T* vv = v[4] + head * N; const T* k = v[5] + head * N; const T* r = v[6] + head * N;
-                    const std::uint32_t vi = n.k ? in.id / N : in.id;
-                    if (vi >= N) { s[i] = unbound(); break; }
-                    T sk{};
-                    for (std::uint32_t ki = 0; ki < N; ++ki) sk = sk + S[std::size_t(vi) * N + ki] * kk[ki];
-                    auto entry = [&](std::uint32_t ki) {
-                        return S[std::size_t(vi) * N + ki] * w[ki] - sk * kk[ki] * av[ki] + vv[vi] * k[ki];
-                    };
-                    if (n.k) { s[i] = entry(in.id % N); break; }
-                    T sum{};
-                    for (std::uint32_t ki = 0; ki < N; ++ki) sum = sum + entry(ki) * r[ki];
-                    s[i] = sum;
-                    break;
-                }
+                case Op::Kernel: s[i] = n.kernel ? run_kernel(*n.kernel, in, n.n_in, n.k) : unbound(); break;
                 case Op::MatVec: {
                     const auto [v, size] = in.vector(n.name);
                     if (!v || size < n.n_in) { s[i] = unbound(); break; }
@@ -1701,6 +1720,15 @@ private:
             }
         }
         return s[ops_.size() - 1];
+    }
+
+    // A kernel op's identity in names: its own, then its vectors', in order.
+    static std::vector<const std::string*> kernel_names(const FieldOp<T>& n) {
+        std::vector<const std::string*> out;
+        if (!n.kernel) return out;
+        out.push_back(&n.kernel->name);
+        for (const auto& v : n.kernel->vecs) out.push_back(&v);
+        return out;
     }
 
     static T unbound() {

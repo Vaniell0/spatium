@@ -292,7 +292,7 @@ private:
                 return r.ok() ? constant(r) : of_atom(atom(f.subfield(i)));
             }
             case Op::U: case Op::V: case Op::Symbol: return of_atom(atom(f.subfield(i), Kind::Name));
-            case Op::MatVec: case Op::At: case Op::Pick: case Op::Wkv: case Op::Sum: return of_atom(atom(f.subfield(i)));
+            case Op::MatVec: case Op::At: case Op::Pick: case Op::Kernel: case Op::Sum: return of_atom(atom(f.subfield(i)));
             case Op::Add: return add(at[n.a], at[n.b]);
             case Op::Sub: return add(at[n.a], at[n.b], Rational(-1));
             case Op::Mul: return mul(at[n.a], at[n.b]);

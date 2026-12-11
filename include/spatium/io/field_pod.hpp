@@ -79,7 +79,7 @@ struct PodOp {
     std::uint32_t k = 0;       // Origin, Point, Gather: component; Hash: salt; Net: its units, H
     T             value{};     // Const
     std::uint32_t vec = 0;      // At, MatVec: which named vector, an index into `PodField::vecs`
-    std::uint32_t wkv = 0;      // Wkv: its row in `PodField::wkvs`
+    std::uint32_t kernel = 0;   // Kernel: its row in `PodField::kernels`
     std::uint32_t vec2 = 0;     // Sum: its centre vector in `PodField::vecs`, + 1; 0 when uncentred
     std::uint32_t rows = 0;     // MatVec: the matrix's rows, the stride of a transposed (row-per-caller) one
 };
@@ -103,8 +103,8 @@ struct PodField {
     std::vector<T>            weights;
     // The names of the vectors the program reads (`At`, `MatVec`), each once, in the order they are met.
     std::vector<std::string>  vecs;
-    // Each Wkv's seven vectors, as indices into `vecs`: S, w, kk, av, v, k, r.
-    std::vector<std::array<std::uint32_t, 7>> wkvs;
+    // Each kernel op's definition, once per name and list of vectors; its vectors are in `vecs` too.
+    std::vector<std::shared_ptr<const KernelDef>> kernels;
 };
 
 // Where one factor's program sits inside a VecField's shared scalar pool.
@@ -262,17 +262,14 @@ Result<PodRange> lower_into(PodField<T>& out, const Field<T>& whole, const std::
                 p.vec2 = static_cast<std::uint32_t>(at - out.vecs.begin()) + 1;
             }
         }
-        if (n.op == Op::Wkv) {
-            std::array<std::uint32_t, 7> seven{};
-            std::size_t q = 0;
-            for (const std::string* name : {&n.names->s, &n.names->w, &n.names->kk, &n.names->av, &n.names->v, &n.names->k, &n.names->r}) {
-                auto at = std::ranges::find(out.vecs, *name);
-                if (at == out.vecs.end()) at = out.vecs.insert(out.vecs.end(), *name);
-                seven[q++] = static_cast<std::uint32_t>(at - out.vecs.begin());
-            }
-            auto at = std::ranges::find(out.wkvs, seven);
-            if (at == out.wkvs.end()) at = out.wkvs.insert(out.wkvs.end(), seven);
-            p.wkv = static_cast<std::uint32_t>(at - out.wkvs.begin());
+        if (n.op == Op::Kernel) {
+            for (const auto& name : n.kernel->vecs)
+                if (std::ranges::find(out.vecs, name) == out.vecs.end()) out.vecs.push_back(name);
+            auto at = std::ranges::find_if(out.kernels, [&](const auto& d) {
+                return d->name == n.kernel->name && d->vecs == n.kernel->vecs;
+            });
+            if (at == out.kernels.end()) at = out.kernels.insert(out.kernels.end(), n.kernel);
+            p.kernel = static_cast<std::uint32_t>(at - out.kernels.begin());
             p.extent = n.n_in;
         }
         if (n.op == Op::Symbol) {
@@ -422,12 +419,13 @@ PodField<T> converted(const PodField<double>& f) {
     PodField<T> out;
     out.ops.reserve(f.ops.size());
     for (const auto& n : f.ops)
-        out.ops.push_back(PodOp<T>{n.code, n.a, n.b, n.c, n.table, n.extent, n.k, from_double<T>(n.value), n.vec});
+        out.ops.push_back(PodOp<T>{n.code, n.a, n.b, n.c, n.table, n.extent, n.k, from_double<T>(n.value), n.vec, n.kernel,
+                                   n.vec2, n.rows});
     out.tables = f.tables;
     for (double p : f.points) out.points.push_back(from_double<T>(p));
     out.symbols = f.symbols;
     out.vecs = f.vecs;
-    out.wkvs = f.wkvs;
+    out.kernels = f.kernels;
     for (double w : f.weights) out.weights.push_back(from_double<T>(w));
     return out;
 }
@@ -497,7 +495,7 @@ template<Scalar T>
 T interpret(const PodOp<T>* ops, std::uint32_t count, const std::uint8_t* tables,
             const T* points, T* s, const FieldInputs<T>& in,
             const T* slots = nullptr, std::size_t slot_count = 0, const T* weights = nullptr,
-            const std::string* vecs = nullptr, const std::array<std::uint32_t, 7>* wkvs = nullptr) {
+            const std::string* vecs = nullptr, const std::shared_ptr<const KernelDef>* kernels = nullptr) {
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto& n = ops[i];
         switch (static_cast<Op>(n.code)) {
@@ -554,32 +552,7 @@ T interpret(const PodOp<T>* ops, std::uint32_t count, const std::uint8_t* tables
                 s[i] = acc;
                 break;
             }
-            case Op::Wkv: {
-                const T* v[7]{};
-                std::size_t size[7]{};
-                const auto& seven = wkvs[n.wkv];
-                for (int q = 0; q < 7; ++q) std::tie(v[q], size[q]) = in.vector(vecs[seven[q]]);
-                const std::uint32_t N = n.extent;
-                const std::size_t head = in.vec_row;
-                bool all = v[0] && head * N * N + N * N <= size[0];
-                for (int q = 1; q < 7 && all; ++q) all = v[q] && head * N + N <= size[q];
-                if (!all) { s[i] = T(std::numeric_limits<double>::quiet_NaN()); break; }
-                const T* S = v[0] + head * N * N;
-                const T* w = v[1] + head * N; const T* kk = v[2] + head * N; const T* av = v[3] + head * N;
-                const T* vv = v[4] + head * N; const T* k = v[5] + head * N; const T* r = v[6] + head * N;
-                const std::uint32_t vi = n.k ? in.id / N : in.id;
-                if (vi >= N) { s[i] = T(std::numeric_limits<double>::quiet_NaN()); break; }
-                T sk{};
-                for (std::uint32_t ki = 0; ki < N; ++ki) sk = sk + S[std::size_t(vi) * N + ki] * kk[ki];
-                auto entry = [&](std::uint32_t ki) {
-                    return S[std::size_t(vi) * N + ki] * w[ki] - sk * kk[ki] * av[ki] + vv[vi] * k[ki];
-                };
-                if (n.k) { s[i] = entry(in.id % N); break; }
-                T sum{};
-                for (std::uint32_t ki = 0; ki < N; ++ki) sum = sum + entry(ki) * r[ki];
-                s[i] = sum;
-                break;
-            }
+            case Op::Kernel: s[i] = run_kernel(*kernels[n.kernel], in, n.extent, n.k); break;
             case Op::MatVec: {
                 const auto [v, size] = in.vector(vecs[n.vec]);
                 if (!v || size < n.extent) { s[i] = T(std::numeric_limits<double>::quiet_NaN()); break; }
@@ -609,7 +582,7 @@ T interpret(const PodField<T>& f, const FieldInputs<T>& in, const std::vector<T>
     std::vector<T> scratch(f.ops.size());
     return interpret(f.ops.data(), static_cast<std::uint32_t>(f.ops.size()),
                      f.tables.data(), f.points.data(), scratch.data(), in, slots.data(), slots.size(), f.weights.data(),
-                     f.vecs.data(), f.wkvs.data());
+                     f.vecs.data(), f.kernels.data());
 }
 
 template<Scalar T>
@@ -628,7 +601,7 @@ Vec<T, 3> interpret(const PodVecField<T>& f, const MotionEnv<T>& env, const std:
     const FieldInputs<T> in = VecField<T>::inputs_of(env);
     auto factor = [&](const PodRange& r) {
         return interpret(f.scalars.ops.data() + r.begin, r.count, f.scalars.tables.data(),
-                         f.scalars.points.data(), scratch.data(), in, slots.data(), slots.size(), f.scalars.weights.data(), f.scalars.vecs.data(), f.scalars.wkvs.data());
+                         f.scalars.points.data(), scratch.data(), in, slots.data(), slots.size(), f.scalars.weights.data(), f.scalars.vecs.data(), f.scalars.kernels.data());
     };
 
     for (std::size_t i = 0; i < f.ops.size(); ++i) {

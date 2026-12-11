@@ -60,8 +60,8 @@ struct GlslModule {
     // as a uniform array of that size.
     std::vector<std::string> vecs;
     std::vector<std::uint32_t> vec_sizes;
-    // Each Wkv's seven vectors, as indices into `vecs`; the i-th reads `field_wkv_i`.
-    std::vector<std::array<std::uint32_t, 7>> wkvs;
+    // Each kernel op's name and its vectors as indices into `vecs`; the i-th is the function `field_kernel_i`.
+    std::vector<std::pair<std::string, std::vector<std::uint32_t>>> kernels;
     // Each Sum's (vector, centre) pair as indices into `vecs`, the centre UINT32_MAX for none; the i-th reads `field_sum_i`.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> sums;
     int vec_binding = -1;
@@ -90,26 +90,16 @@ float field_matvec_rows_{0}(int at, int n, int rows) {{
 )GLSL", i);
 }
 
-// One head's WKV update and read over the i-th set of seven vectors: S, w, kk, av, v, k, r, each at
-// `field_vec_base` heads into its buffer. The instance is `out[vi]` when `state` is 0, the state entry
-// `S'[vi][ki]` at vi * N + ki when it is 1. The sums are the body's own, in its order.
-inline std::string glsl_wkv_decl(std::uint32_t i, const std::array<std::uint32_t, 7>& v) {
-    return std::format(R"GLSL(float field_wkv_{0}(int N, int state) {{
-    int head = field_vec_base, id = field_id, vi = state == 0 ? id : id / N;
-    float sk = 0.0;
-    for (int ki = 0; ki < N; ++ki) sk += field_vec_{1}[head * N * N + vi * N + ki] * field_vec_{3}[head * N + ki];
-    if (state == 1) {{
-        int ki = id % N;
-        return field_vec_{1}[head * N * N + vi * N + ki] * field_vec_{2}[head * N + ki]
-             - sk * field_vec_{3}[head * N + ki] * field_vec_{4}[head * N + ki] + field_vec_{5}[head * N + vi] * field_vec_{6}[head * N + ki];
-    }}
-    float s = 0.0;
-    for (int ki = 0; ki < N; ++ki)
-        s += (field_vec_{1}[head * N * N + vi * N + ki] * field_vec_{2}[head * N + ki]
-            - sk * field_vec_{3}[head * N + ki] * field_vec_{4}[head * N + ki] + field_vec_{5}[head * N + vi] * field_vec_{6}[head * N + ki]) * field_vec_{7}[head * N + ki];
-    return s;
-}}
-)GLSL", i, v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
+// The i-th kernel op's function, `float field_kernel_i(int n, int k)`: its definition's body with `{q}` put as the
+// module's name of its q-th vector.
+inline std::string glsl_kernel_decl(std::uint32_t i, const KernelDef& def, const std::vector<std::uint32_t>& vecs) {
+    std::string body = def.glsl;
+    for (std::size_t q = vecs.size(); q-- > 0;) {
+        const std::string token = "{" + std::to_string(q) + "}", name = std::format("field_vec_{}", vecs[q]);
+        for (auto at = body.find(token); at != std::string::npos; at = body.find(token, at + name.size()))
+            body.replace(at, token.size(), name);
+    }
+    return std::format("// {}\nfloat field_kernel_{}(int n, int k) {{\n{}}}\n", def.name, i, body);
 }
 
 // One reduction over the i-th (vector, centre) pair: the plain sum of the vector's `n` entries at the row, or,
@@ -127,10 +117,10 @@ inline std::string glsl_sum_decl(std::uint32_t i, std::uint32_t vec, std::uint32
 )GLSL", i, vec, centre ? std::format(" - field_vec_{}[head]", centre) : std::string(), centre ? "x * x" : "x");
 }
 
-// The markers the declarations are inserted at: a named vector's buffer right after the first, a Wkv's
-// function right before the second -- so a Wkv, met in a later program than its vectors, still follows them.
+// The markers the declarations are inserted at: a named vector's buffer right after the first, a kernel's or a
+// Sum's function right before the second -- so one met in a later program than its vectors still follows them.
 inline constexpr std::string_view glsl_vec_marker = "// field_vec_i: one named vector each, declared as its name is first read\n";
-inline constexpr std::string_view glsl_wkv_marker = "\n// FieldInputs: time as the first parameter, then the instance.";
+inline constexpr std::string_view glsl_fn_marker = "\n// FieldInputs: time as the first parameter, then the instance.";
 
 
 // The helpers every emitted program calls, and the input record. Binding
@@ -306,7 +296,7 @@ struct GlslBases {
     std::uint32_t weights = 0;
     std::vector<std::uint32_t> symbols;
     std::vector<std::uint32_t> vecs;   // a program's vector index -> the module's
-    std::vector<std::uint32_t> wkvs;   // a program's Wkv index -> the module's
+    std::vector<std::uint32_t> kernels;   // a program's kernel index -> the module's
     std::vector<std::uint32_t> sums;   // a program's Sum -> the module's
     std::vector<std::string> vec_values;   // a program's vector index -> an expression it is read as; empty: the buffer
 };
@@ -354,7 +344,7 @@ inline Result<GlslBases> append_data(GlslModule& m, const PodField<double>& data
             if (at == m.sums.end()) {
                 at = m.sums.insert(m.sums.end(), mine);
                 if (m.vec_binding >= 0) {
-                    const auto marker = m.code.find(glsl_wkv_marker);
+                    const auto marker = m.code.find(glsl_fn_marker);
                     if (marker == std::string::npos)
                         return std::unexpected(Error(ErrorCode::InvalidArgument,
                             "emit: the module's prelude has no place to declare a Sum; it was not made by glsl_prelude"));
@@ -367,22 +357,22 @@ inline Result<GlslBases> append_data(GlslModule& m, const PodField<double>& data
     for (const auto& n : data.ops)
         if (static_cast<Op>(n.code) == Op::MatVec)
             m.vec_sizes[out.vecs[n.vec]] = std::max(m.vec_sizes[out.vecs[n.vec]], n.extent);
-    for (const auto& seven : data.wkvs) {
-        std::array<std::uint32_t, 7> mine{};
-        for (int q = 0; q < 7; ++q) mine[q] = out.vecs[seven[q]];
-        auto at = std::ranges::find(m.wkvs, mine);
-        if (at == m.wkvs.end()) {
-            at = m.wkvs.insert(m.wkvs.end(), mine);
+    for (const auto& def : data.kernels) {
+        std::pair<std::string, std::vector<std::uint32_t>> mine{def->name, {}};
+        for (const auto& name : def->vecs)
+            mine.second.push_back(out.vecs[static_cast<std::size_t>(std::ranges::find(data.vecs, name) - data.vecs.begin())]);
+        auto at = std::ranges::find(m.kernels, mine);
+        if (at == m.kernels.end()) {
+            at = m.kernels.insert(m.kernels.end(), mine);
             if (m.vec_binding >= 0) {
-                const auto marker = m.code.find(glsl_wkv_marker);
+                const auto marker = m.code.find(glsl_fn_marker);
                 if (marker == std::string::npos)
                     return std::unexpected(Error(ErrorCode::InvalidArgument,
-                        "emit: the module's prelude has no place to declare a Wkv; it was not made by glsl_prelude"));
-                m.code.insert(marker + 1,
-                              glsl_wkv_decl(static_cast<std::uint32_t>(m.wkvs.size()) - 1, mine));
+                        "emit: the module's prelude has no place to declare a kernel; it was not made by glsl_prelude"));
+                m.code.insert(marker + 1, glsl_kernel_decl(static_cast<std::uint32_t>(m.kernels.size()) - 1, *def, mine.second));
             }
         }
-        out.wkvs.push_back(static_cast<std::uint32_t>(at - m.wkvs.begin()));
+        out.kernels.push_back(static_cast<std::uint32_t>(at - m.kernels.begin()));
     }
     // A block already in the module is reused whole, so two programs that
     // gather from one table name the same offsets -- and a gather in a
@@ -409,7 +399,7 @@ inline Result<GlslBases> append_data(GlslModule& m, const PodField<double>& data
     for (auto x : points) pts.push_back(static_cast<float>(x));
     GlslBases b;
     b.vecs = std::move(out.vecs);
-    b.wkvs = std::move(out.wkvs);
+    b.kernels = std::move(out.kernels);
     b.sums = std::move(out.sums);
     auto pa = m.share_blocks ? find_block(m.perm, perm, kNoiseTableBytes) : std::ptrdiff_t(-1);
     if (pa < 0) { pa = static_cast<std::ptrdiff_t>(m.perm.size()); m.perm.insert(m.perm.end(), perm.begin(), perm.end()); }
@@ -523,7 +513,7 @@ inline std::string emit_scalar_into(GlslScope& sc, const PodOp<double>* ops, std
                 e = n.k ? std::format("field_vec_{}[(field_vec_base + field_id) / {}]", b.vecs[n.vec], n.extent)
                         : std::format("field_vec_{}[field_vec_base + field_id]", b.vecs[n.vec]);
                 break;
-            case Op::Wkv:  e = std::format("field_wkv_{}({}, {})", b.wkvs[n.wkv], n.extent, n.k); break;
+            case Op::Kernel: e = std::format("field_kernel_{}({}, {})", b.kernels[n.kernel], n.extent, n.k); break;
             case Op::Sum:  e = std::format("field_sum_{}({})", b.sums[sum_i++], n.extent); break;
             case Op::Pick: e = std::format("field_pick({})", b.weights + n.table); break;
             case Op::Net:
@@ -723,7 +713,7 @@ inline Result<void> emit_scalar_es(GlslModule& m, const Field<double>& f, const 
     for (std::size_t i = 0; i < reached.size(); ++i)
         switch (reached.op(i).op) {
             case Op::Noise: case Op::Gather: case Op::Id: case Op::Origin: case Op::Point: case Op::Hash: case Op::Coord:
-            case Op::MatVec: case Op::At: case Op::Pick: case Op::Wkv: case Op::Sum:
+            case Op::MatVec: case Op::At: case Op::Pick: case Op::Kernel: case Op::Sum:
                 return std::unexpected(Error(ErrorCode::InvalidArgument,
                     std::format("emit_scalar_es: op {} is {}, which a WebGL2 field does not take yet", i, op_name(reached.op(i).op))));
             default: break;
