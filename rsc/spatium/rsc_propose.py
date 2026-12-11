@@ -45,7 +45,7 @@ A judge will decide on your branch, in this order: the tests are not weaker (eve
 base still there by name, no fewer assertions); it builds; every test passes; the task's law now
 holds on its space (or its operation is no longer missing), checked against the base's snapshot; no
 law stops holding on a space your change touched; the roadmap, file references, capabilities and
-consumers checks pass (scripts/gen_roadmap.py --check, scripts/check_doc_file_refs.py,
+consumers checks pass (scripts/gen_roadmap.py --check, the build's tests/docs_check,
 scripts/gen_capabilities.py --check, scripts/gen_consumers.py --check).
 
 Commit your work on {branch} with git add and git commit, in English, the message saying what the

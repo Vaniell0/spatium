@@ -2,7 +2,7 @@
 date: 2026-10-07
 title: The roadmap's history as typed files
 stage: cross-cutting
-files: [scripts/gen_roadmap.py, scripts/check_doc_file_refs.py]
+files: [scripts/gen_roadmap.py, tests/docs_check.cpp]
 open:
   - the findings table and the backlog tags as typed records
   - a check that a number in an entry is named with its test

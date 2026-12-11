@@ -203,23 +203,17 @@ jobs:
       - name: Check docs/dependency-graph.dot matches the real #include graph
         run: python3 scripts/gen_dependency_graph.py --check
 
-  claude-md-layout:
-    name: CLAUDE.md directory layout is up to date
+  docs-names:
+    name: docs name what is in the tree
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Check CLAUDE.md mentions every real include/spatium/ subdirectory
-        run: python3 scripts/check_claude_md_layout.py
-
-  doc-file-refs:
-    name: docs name only files that exist
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check every source file named in the docs is in the tree
-        run: python3 scripts/check_doc_file_refs.py
+      - name: Files, folders and names the docs use resolve; CLAUDE.md's layout names every directory (tests/docs_check.cpp)
+        run: |
+          g++ -std=c++23 -O1 tests/docs_check.cpp -o docs_check
+          ./docs_check .
+          ./docs_check . --layout
 
   capabilities:
     name: capability index is up to date

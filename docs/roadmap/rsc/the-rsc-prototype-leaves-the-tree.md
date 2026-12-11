@@ -1,7 +1,7 @@
 ---
 date: 2026-10-20
 title: The RSC prototype leaves the tree
-files: [include/spatium/core/concepts.hpp, include/spatium/physics/mechanics/surface_ccd.hpp, tests/test_surface_ccd.cpp, scripts/check_doc_file_refs.py]
+files: [include/spatium/core/concepts.hpp, include/spatium/physics/mechanics/surface_ccd.hpp, tests/test_surface_ccd.cpp, tests/docs_check.cpp]
 open:
   - the engine itself, `rsc/core` (generic: jobs, verification, the ladder of organisations behind one interface and one artifact format) and `rsc/spatium` (the binding to this library), is not written
   - the first synthesis job, a chain of components over a substrate object and checked on every dimension N=1..8, is not chosen by measurement yet
