@@ -72,3 +72,38 @@ TEST_CASE("law record: what a change of a recorded law is", "[rsc][laws]") {
     // a space the record has no column for is refused
     CHECK_THROWS_AS(changes_on(make(Fixed("Z", 1, 1)), everywhere), std::runtime_error);
 }
+
+TEST_CASE("law record: what a world holds is counted cell by cell, whatever the record keeps", "[rsc][laws]") {
+    // three terms: x, y, z; on A all three equal, on B only x = y; z undefined on C
+    struct Three final : rsc::laws::Space<Sig> {
+        Three(std::string n, double x, double y, double z, bool z_defined = true) {
+            name = std::move(n);
+            for (double v : {x, y, z}) {
+                rsc::laws::Rows r;
+                const bool def = v != z || z_defined;
+                r.at.assign(4, def ? std::vector<double>{v} : std::vector<double>{});
+                r.count = def ? 4 : 0;
+                pool.push_back(r);
+            }
+        }
+        void stage(const std::vector<rsc::laws::Term<Sig>>&) override {}
+        void accept(std::size_t) override {}
+        void clear_stage() override {}
+    };
+    auto world = [](double bz) {
+        rsc::laws::World<Sig> w;
+        for (int i = 0; i < 3; ++i) w.pool.push_back(rsc::laws::Term<Sig>{Op::Var, -1, -1, -1, 0, Sort::S});
+        w.spaces.push_back(std::make_unique<Three>("A", 1, 1, 1));
+        w.spaces.push_back(std::make_unique<Three>("B", 2, 2, bz));
+        return w;
+    };
+    // A holds x=y, x=z, y=z; B holds x=y only
+    const auto h = rsc::laws::held(world(5));
+    CHECK(h.per_space == std::vector<std::size_t>{3, 1});
+    CHECK(h.total == 4);
+    // x = z follows from x = y and y = z on A: it is held, though a record would keep two of the three
+    CHECK(rsc::laws::observed(world(5)).size() == 3);
+    // the case it must fail: with B's z apart from x and y, B holds two cells fewer than with all three equal
+    CHECK(rsc::laws::held(world(2)).total == 6);
+    CHECK(rsc::laws::held(world(5)).total < rsc::laws::held(world(2)).total);
+}

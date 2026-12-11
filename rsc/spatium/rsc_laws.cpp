@@ -371,6 +371,23 @@ int run(int max_size, const char* derivations = nullptr) {
     return rsc::laws::report(w, K, max_size, derivations);
 }
 
+// What the spaces hold up to a size, cell by cell (law_engine `held`): every equal or ordered pair of terms on each
+// space it holds on, the laws a record keeps and the ones that follow from them alike -- the capability of an energy.
+int held(int max_size) {
+    World w;
+    w.tol = TOL;
+    all_spaces(w);
+    atoms(w, true);
+    for (int size = 2; size <= max_size; ++size) w.add(level(w, size));
+    const auto h = rsc::laws::held(w);
+    std::printf("{\"max_size\": %d, \"terms\": %zu, \"merged\": %zu, \"held\": %zu, \"per_space\": {", max_size, w.pool.size(),
+                w.ghosts.size(), h.total);
+    for (std::size_t k = 0; k < w.spaces.size(); ++k)
+        std::printf("%s\"%s\": %zu", k ? ", " : "", w.spaces[k]->name.c_str(), h.per_space[k]);
+    std::printf("}}\n");
+    return 0;
+}
+
 // Laws read back, one a line on stdin -- an id, the left side, the relation, the right side, in
 // prefix form, tab-separated -- and evaluated on the named spaces alone: for each, an id and on
 // which of those spaces it holds and is defined. What `discover` found once is checked again column
@@ -458,9 +475,11 @@ int check(const std::vector<std::string>& only, const char* record = nullptr) {
 // rsc_laws check space...        check: laws on stdin, evaluated on those spaces alone
 // rsc_laws hold laws.json [space...]   the recorded laws again, on those spaces (all if none); fails on any change
 // rsc_laws missing               the arithmetic each space's tangent lacks, a line each, no enumeration
+// rsc_laws held [max size]       what the spaces hold, cell by cell, as JSON: the capability, whatever the record keeps
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "check") return laws::check(std::vector<std::string>(argv + 2, argv + argc));
     if (argc > 2 && std::string(argv[1]) == "hold") return laws::check(std::vector<std::string>(argv + 3, argv + argc), argv[2]);
+    if (argc > 1 && std::string(argv[1]) == "held") return laws::held(argc > 2 ? std::atoi(argv[2]) : 7);
     if (argc > 1 && std::string(argv[1]) == "missing") {
         laws::World w;
         laws::all_spaces(w);

@@ -187,19 +187,22 @@ inline std::string json_string(const std::string& s) {
     return out + "\"";
 }
 
-// The laws of an enumerated world, printed as JSON on stdout: the spaces, the operations they lack, and every law
-// kept with the spaces it holds and is defined on. `tuples` and `max_size` are what the enumeration used. With
-// `derivations`, each law the closure already held is written there as a question with its chain.
-template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const char* derivations = nullptr) {
-    using Mask = std::uint64_t;
-    const int ns = int(w.spaces.size());
-    if (ns > 64) throw std::runtime_error("rsc::laws::report: more than 64 spaces");
-    const int n = int(w.pool.size());
-    const double tol = w.tol;
-    auto is_zero = [&](int i) { return Sig::is_const(w.pool[i].op) && w.pool[i].k == 0; };
+// Every pair of kept terms equal or ordered on some spaces: all that holds up to the enumeration's size, before the
+// record keeps only what does not follow from the rest. `hold` is the spaces where the pair holds, `def` where both
+// sides are defined.
+struct Pair {
+    int a, b;
+    bool le;
+    std::uint64_t hold, def;
+    int size;
+};
 
-    struct Law { int a, b; bool le; Mask hold, def; int size; };
-    std::vector<Law> found;
+template<class Sig> std::vector<Pair> observed(const World<Sig>& w) {
+    using Mask = std::uint64_t;
+    const int ns = int(w.spaces.size()), n = int(w.pool.size());
+    if (ns > 64) throw std::runtime_error("rsc::laws::observed: more than 64 spaces");
+    auto is_zero = [&](int i) { return Sig::is_const(w.pool[i].op) && w.pool[i].k == 0; };
+    std::vector<Pair> found;
     for (int i = 0; i < n; ++i)
         for (int j = i + 1; j < n; ++j) {
             const auto &A = w.pool[i], &B = w.pool[j];
@@ -212,10 +215,10 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
                 const Rows &x = w.spaces[k]->pool[i], &y = w.spaces[k]->pool[j];
                 if (!(x.defined() && y.defined())) continue;
                 def |= Mask{1} << k;
-                if (rows_eq(x, y, tol)) eq |= Mask{1} << k;
+                if (rows_eq(x, y, w.tol)) eq |= Mask{1} << k;
                 if (Sig::ordered(A.sort)) {
-                    if (rows_le(x, y, tol)) l |= Mask{1} << k;
-                    if (rows_le(y, x, tol)) g |= Mask{1} << k;
+                    if (rows_le(x, y, w.tol)) l |= Mask{1} << k;
+                    if (rows_le(y, x, w.tol)) g |= Mask{1} << k;
                 }
             }
             const int sz = A.size + B.size;
@@ -223,7 +226,48 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
             if (l & ~eq) found.push_back({i, j, true, l, def, sz});
             if (g & ~eq) found.push_back({j, i, true, g, def, sz});
         }
-    std::stable_sort(found.begin(), found.end(), [](const Law& x, const Law& y) { return x.size < y.size; });
+    std::stable_sort(found.begin(), found.end(), [](const Pair& x, const Pair& y) { return x.size < y.size; });
+    return found;
+}
+
+// What a world holds, cell by cell: every equal or ordered pair on each space it holds on, and each merge on each space
+// its kept term is defined on. A law that follows from others is held all the same, so this is the capability on the
+// closure of the laws, whatever the record keeps: the K of a project's energy.
+struct Held {
+    std::vector<std::size_t> per_space;
+    std::size_t total = 0;
+};
+
+template<class Sig> Held held(const World<Sig>& w) {
+    Held h;
+    h.per_space.assign(w.spaces.size(), 0);
+    auto add = [&](std::uint64_t mask) {
+        for (std::size_t k = 0; k < w.spaces.size(); ++k)
+            if (mask >> k & 1) ++h.per_space[k], ++h.total;
+    };
+    for (const auto& p : observed(w)) add(p.hold);
+    for (const auto& [t, o] : w.ghosts) {
+        std::uint64_t def = 0;
+        for (std::size_t k = 0; k < w.spaces.size(); ++k)
+            if (w.spaces[k]->pool[o].defined()) def |= std::uint64_t{1} << k;
+        add(def);
+    }
+    return h;
+}
+
+// The laws of an enumerated world, printed as JSON on stdout: the spaces, the operations they lack, and every law
+// kept with the spaces it holds and is defined on. `tuples` and `max_size` are what the enumeration used. With
+// `derivations`, each law the closure already held is written there as a question with its chain.
+template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const char* derivations = nullptr) {
+    using Mask = std::uint64_t;
+    const int ns = int(w.spaces.size());
+    if (ns > 64) throw std::runtime_error("rsc::laws::report: more than 64 spaces");
+    const int n = int(w.pool.size());
+    const double tol = w.tol;
+    auto is_zero = [&](int i) { return Sig::is_const(w.pool[i].op) && w.pool[i].k == 0; };
+
+    using Law = Pair;
+    const std::vector<Law> found = observed(w);
 
     // A kept law matched onto a candidate: its variables bound to terms, a variable's base with it.
     std::function<bool(int, int, std::map<int, int>&)> match = [&](int pat, int tgt, std::map<int, int>& sub) -> bool {
