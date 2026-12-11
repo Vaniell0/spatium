@@ -39,6 +39,22 @@ tanh net and a score tree (`include/spatium/algebra/models/`), the step rules Ad
 each held by two paths like any other domain of the library. RSC works because the library can train models
 by its own means.
 
+## What drives it
+
+The loop below is a dynamical system, and what it lowers is a free energy, F = E - tS. E is the energy of the
+description: the bits of the project's description per capability it holds, a capability counted on the closure
+of its laws, so a law that becomes a consequence of others is not lost. S is the entropy of what the project can
+do: the variety of efficient routes, implementations and specialisations it holds, each with what it saves in cost.
+The temperature t sets which wins. Hot, a specialisation is taken that pays in description for speed, a template
+for one space that halves a running time though E does not fall; cold, ten such specialisations become one concept
+described once, every route kept. The regulation is E against S, and the schedule of t is what to work on next.
+
+A proposer, a model or a search, works at t > 0: it makes variants. The judge and the library's laws are the exact
+side, the limit t -> 0. A law does not say where to grow; growth goes where proposals fall outside the known laws and
+the judge accepts them, and a law that holds on some spaces and breaks on their neighbours marks the edge of a domain.
+Compressing is finding the symmetry under which variants are one. No tool computes F yet; the judge still measures the
+size of a change in files.
+
 ## One loop, four quarters
 
 Each quarter is a verb, not a method. Synthesis can enumerate, search a tree, fit, or follow a model;
@@ -128,6 +144,9 @@ without the model in the loop.
 
 ## How it is used
 
+- **In Spatium, without a model.** The verbs run on the library's own means: synthesis by its mathematics, the tree
+  search, and certified pieces where one expression does not hold, so a scene can be lowered and a route found with no
+  network in the loop.
 - **From the library.** A choice point takes a chooser (`Chooser` in `include/spatium/core/concepts.hpp`); what
   RSC learns there ships as a generated header under the library's tests, as the prototype's policy for
   continuous collision once did.
