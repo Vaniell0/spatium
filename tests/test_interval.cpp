@@ -83,7 +83,7 @@ TEST_CASE("fifty digits hold too, against a hundred and twenty, near a sine's ze
     CHECK(held == cases);
 }
 
-TEST_CASE("tanh holds the value, saturates inside one, and an interval reads as its middle", "[interval]") {
+TEST_CASE("tanh and asin hold the value, and an interval reads as its middle", "[interval]") {
     using std::tanh;
     // doubles against sixty digits, from the middle out to where tanh is one to the last bit
     int held = 0, cases = 0;
@@ -108,6 +108,14 @@ TEST_CASE("tanh holds the value, saturates inside one, and an interval reads as 
     CHECK(w.lo < std::tanh(-1.0));
     CHECK(w.hi > std::tanh(2.0));
     CHECK(w.width() < 1e-14 + std::tanh(2.0) - std::tanh(-1.0));
+    // asin, against sixty digits from the middle to the ends of its domain, and an end past one moved onto it
+    for (const char* x : {"0", "0.3", "-0.7", "0.999999", "-0.999999999", "1", "-1"}) {
+        using std::asin;
+        const I v = asin(I(x));
+        CHECK(holds(v, asin(R(x))));
+    }
+    CHECK(asin(I(0.5, 1.5)).hi >= std::asin(1.0));
+    CHECK(asin(I(1.5, 2.0)).is_empty());
     // what a decision reads of an interval
     CHECK(primal_double(I(1.0, 3.0)) == 2.0);
     CHECK(primal_double(Dual<I>::variable(I(-1.0, 1.0))) == 0.0);
