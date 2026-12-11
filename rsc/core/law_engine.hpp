@@ -484,6 +484,21 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
     return 0;
 }
 
+// One law of two kept terms, `rel` "=" or "<=": on which spaces it holds and on which it is defined, a character a
+// space ('1' or '0') in the world's order.
+struct Verdict { std::string hold, defined; };
+template<class Sig> Verdict verdict(const World<Sig>& w, int a, const std::string& rel, int b) {
+    Verdict v;
+    for (auto& s : w.spaces) {
+        const Rows &x = s->pool[a], &y = s->pool[b];
+        const bool d = x.defined() && y.defined();
+        const bool h = d && (rel == "=" ? (a == b || rows_eq(x, y, w.tol)) : rows_le(x, y, w.tol));
+        v.hold += h ? '1' : '0';
+        v.defined += d ? '1' : '0';
+    }
+    return v;
+}
+
 // Laws read back, one a line on stdin -- an id, the left side, the relation, the right side, in prefix form,
 // tab-separated -- and evaluated on the world's spaces: for each, an id and on which spaces it holds and is defined.
 // `parse` reads one side into the world's pool (the project's own syntax) and returns its index.
@@ -497,15 +512,8 @@ template<class Sig> int check(World<Sig>& w, const std::function<int(const std::
         if (f.size() != 4) continue;
         const int a = parse(f[1]);
         const int b = parse(f[3]);
-        std::string hold, def;
-        for (auto& s : w.spaces) {
-            const Rows &x = s->pool[a], &y = s->pool[b];
-            const bool d = x.defined() && y.defined();
-            const bool h = d && (f[2] == "=" ? (a == b || rows_eq(x, y, w.tol)) : rows_le(x, y, w.tol));
-            hold += h ? '1' : '0';
-            def += d ? '1' : '0';
-        }
-        std::printf("%s\t%s\t%s\n", f[0].c_str(), hold.c_str(), def.c_str());
+        const Verdict v = verdict(w, a, f[2], b);
+        std::printf("%s\t%s\t%s\n", f[0].c_str(), v.hold.c_str(), v.defined.c_str());
     }
     return 0;
 }
