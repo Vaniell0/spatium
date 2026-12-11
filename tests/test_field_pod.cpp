@@ -229,6 +229,42 @@ TEST_CASE("Every structural field in the donut scene interprets bit for bit",
     CHECK(mismatches == 0);
 }
 
+// A point field whose components each sum a different vector: every component's Sum names its own reduction,
+// not the first one the module declared.
+TEST_CASE("Each component of a point field calls the reduction of its own vector", "[field][pod][glsl]") {
+    using F = bd::ScalarField<double>;
+    using V = bd::VecField<double>;
+    auto m = bd::glsl_vulkan_module();
+    REQUIRE(bd::emit_vector(m, V::make(F::sum("a", 2), F::sum("b", 2), F{0.0}), "w").has_value());
+    const auto body = m.code.substr(m.code.find("vec3 w(FieldIn in_)"));
+    CHECK(body.find("field_sum_0(") != std::string::npos);
+    CHECK(body.find("field_sum_1(") != std::string::npos);
+}
+
+// A WebGL2 fragment has no instance and no named vector to read, so a field that reads one is refused by name,
+// as a noise or a gather is, rather than written into a shader that does not compile.
+TEST_CASE("A WebGL2 field refuses the ops that read a named vector or the instance", "[field][pod][glsl]") {
+    using F = bd::ScalarField<double>;
+    const auto w = std::make_shared<const std::vector<double>>(std::vector<double>{1.0, 2.0, 3.0, 4.0});
+    auto layer = F::matvec("x", 2, 0, w);
+    REQUIRE(layer.has_value());
+    for (const F& f : {F::sum("x", 2), F::at("x"), F::pick(w), *layer}) {
+        auto m = bd::glsl_es_module();
+        CHECK_FALSE(bd::emit_scalar_es(m, f, "g").has_value());
+    }
+}
+
+// The prelude reads a table only where it declares the buffer the table lives in: as the instance kernels call it,
+// and as the module a scene's fields are emitted into.
+TEST_CASE("A GLSL prelude reads only the buffers it declares", "[field][pod][glsl]") {
+    for (const std::string& p : {bd::glsl_prelude(0, 1), bd::glsl_prelude(2, 3), bd::glsl_vulkan_module().code}) {
+        CHECK((p.find("field_perm[") == std::string::npos || p.find("buffer FieldPerm") != std::string::npos));
+        CHECK((p.find("field_points[") == std::string::npos || p.find("buffer FieldPoints") != std::string::npos));
+        CHECK((p.find("field_weights[") == std::string::npos || p.find("buffer FieldWeights") != std::string::npos));
+        CHECK((p.find("field_symbols[") == std::string::npos || p.find("buffer FieldSymbols") != std::string::npos));
+    }
+}
+
 // The GLSL emitter refuses what lowering refuses, and a deformation has no
 // placement to emit. What it produces is compiled and checked on a device
 // by `donut_live --dust-check`; here only the refusals and the data it

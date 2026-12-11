@@ -323,6 +323,19 @@ TEST_CASE("Equal ops are merged, and the root stays last", "[field][consing]") {
     CHECK(bits(acc(0.3, 0.7)) == bits(by_copy(0.3, 0.7)));
 }
 
+TEST_CASE("Two sums over one vector merge only when they sum the same number of entries", "[field][consing]") {
+    const std::vector<double> x{1.0, 2.0, 3.0, 4.0, 5.0};
+    bd::FieldInputs<double> in;
+    in.vec = x.data();
+    in.vec_size = x.size();
+    const F first3 = F::sum("x", 3), all5 = F::sum("x", 5);
+    CHECK(first3(in) == 6.0);
+    CHECK(all5(in) == 15.0);
+    const F d = all5 - first3;
+    CHECK(count_op(d, bd::Op::Sum) == 2);
+    CHECK(d(in) == 9.0);
+}
+
 TEST_CASE("Constants merge by bit pattern, not by value", "[field][consing]") {
     // 0.0 and -0.0 compare equal and are different numbers (1/x).
     const F z = F{0.0} + F{-0.0};

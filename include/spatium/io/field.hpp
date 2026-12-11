@@ -1234,6 +1234,7 @@ public:
                         rec.push_back(n.serial);
                         break;
                     case Op::Sum:
+                        rec.push_back(n.n_in);
                         for (const auto& name : {n.name, n.name2}) {
                             rec.push_back(name.size());
                             for (unsigned char ch : name) rec.push_back(ch);
@@ -1341,6 +1342,7 @@ private:
                 h = detail::id_mix(h, n.serial);
                 break;
             case Op::Sum:
+                h = detail::id_mix(h, n.n_in);
                 for (const auto& name : {n.name, n.name2})
                     for (unsigned char ch : name) h = detail::id_mix(h, ch);
                 break;
@@ -1431,8 +1433,10 @@ private:
         if (n.op == Op::Const) h = mix(h, bits_of(n.value));
         if (n.op == Op::Symbol)
             for (unsigned char ch : n.name) h = mix(h, ch);
-        if (n.op == Op::Sum)
+        if (n.op == Op::Sum) {
+            h = mix(h, n.n_in);
             for (const auto& name : {n.name, n.name2}) for (unsigned char ch : name) h = mix(h, ch);
+        }
         if (n.op == Op::Wkv && n.names) {
             h = mix(h, n.n_in);
             h = mix(h, n.k);
@@ -1483,7 +1487,7 @@ private:
             case Op::Wkv:
                 return n.n_in == e.n_in && n.k == e.k && n.names && e.names && *n.names == *e.names;
             case Op::Sum:
-                return n.name == e.name && n.name2 == e.name2;
+                return n.n_in == e.n_in && n.name == e.name && n.name2 == e.name2;
             case Op::Pick: {
                 if (!n.weights || !e.weights) return n.weights == e.weights;
                 if (n.weights->size() != e.weights->size()) return false;
