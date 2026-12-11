@@ -36,10 +36,39 @@
 #  include <array>
 #  include <cmath>
 #  include <cstddef>
+#  include <type_traits>
+#endif
+
+// With Eigen3 present (SPATIUM_EIGEN=ON), float, double and long double matrices at or beyond
+// `dense_eigen_from` go through Eigen::SelfAdjointEigenSolver; everything else keeps the Jacobi
+// path below. Measured on one E-core of an i5-1235U, double, loaded machine (native ns / Eigen ns):
+// N=3 452/530, 4 851/1084, 8 7999/4700, 16 247667/19539, 32 1.44e6/1.07e5, 64 1.38e7/4.7e5,
+// 96 5.0e7/1.4e6. Below 8 Jacobi is as fast or faster, so it stays. Off by default: a bare build
+// has no Eigen and takes the same code it always did. Not in the module build: Eigen/Core's SSE
+// intrinsics conflict with vec_simd's BMI (the reason algebra/eigen_interop.hpp stays out, see
+// CMakeLists.txt).
+#if defined(SPATIUM_HAS_EIGEN) && SPATIUM_HAS_EIGEN && !defined(SPATIUM_BUILDING_MODULE)
+#  include <spatium/algebra/eigen_interop.hpp>
+#  include <Eigen/Eigenvalues>
+#  define SPATIUM_DENSE_HAS_EIGEN 1
+#else
+#  define SPATIUM_DENSE_HAS_EIGEN 0
 #endif
 
 SPATIUM_EXPORT namespace spatium {
 inline namespace algebra {
+
+// The size from which a dense factorization is handed to Eigen, and whether this (T, n) is.
+inline constexpr std::size_t dense_eigen_from = 8;
+
+template<class T, std::size_t n>
+inline constexpr bool dense_uses_eigen =
+#if SPATIUM_DENSE_HAS_EIGEN
+    (std::is_same_v<T, float> || std::is_same_v<T, double> || std::is_same_v<T, long double>) && n >= dense_eigen_from;
+#else
+    false;
+#endif
+
 
 // Eigendecomposition of a real symmetric N x N matrix S = V diag(values) V^T.
 // values are sorted ASCENDING (matching Eigen::SelfAdjointEigenSolver's
@@ -50,6 +79,23 @@ struct EigenDecomposition {
     Vec<T, N> values;
     Matrix<T, N, N> vectors;
 };
+
+#if SPATIUM_DENSE_HAS_EIGEN
+// Eigen's ascending eigenvalues and their vectors as an EigenDecomposition (Eigen sorts ascending
+// too, so nothing is reordered).
+namespace detail {
+template<Scalar T, std::size_t N>
+EigenDecomposition<T, N> eigen_decompose_dense(const Matrix<T, N, N>& S) {
+    Eigen::SelfAdjointEigenSolver<Eigen::Matrix<T, static_cast<int>(N), static_cast<int>(N)>> solver(eigen_view(S));
+    EigenDecomposition<T, N> r;
+    for (std::size_t i = 0; i < N; ++i) r.values[i] = solver.eigenvalues()(static_cast<int>(i));
+    for (std::size_t c = 0; c < N; ++c)
+        for (std::size_t row = 0; row < N; ++row)
+            r.vectors(row, c) = solver.eigenvectors()(static_cast<int>(row), static_cast<int>(c));
+    return r;
+}
+} // namespace detail
+#endif
 
 // Reconstruct S = V diag(values) V^T -- the standard way to verify an
 // eigendecomposition without re-deriving it independently.
@@ -73,9 +119,12 @@ Matrix<T, N, N> reconstruct(const EigenDecomposition<T, N>& eig) {
 // 30*N sweeps (a standard textbook bound -- see Golub & Van Loan) is
 // generous headroom against a pathological input rather than a number this
 // function expects to spend.
+//
+// The always-available path, by name: eigen_decompose() hands float, double and long double to
+// Eigen from `dense_eigen_from` when Eigen is compiled in.
 template<Scalar T, std::size_t N>
-EigenDecomposition<T, N> eigen_decompose(const Matrix<T, N, N>& S,
-                                          std::size_t max_sweeps = 30 * N) {
+EigenDecomposition<T, N> eigen_decompose_jacobi(const Matrix<T, N, N>& S,
+                                                 std::size_t max_sweeps = 30 * N) {
     using std::abs;
     using std::sqrt;
 
@@ -156,6 +205,21 @@ EigenDecomposition<T, N> eigen_decompose(const Matrix<T, N, N>& S,
         for (std::size_t r = 0; r < N; ++r) result.vectors(r, slot) = V(r, src);
     }
     return result;
+}
+
+// Eigendecomposition by the path this build has for (T, N): Eigen where `dense_uses_eigen<T, N>`,
+// Jacobi otherwise. `max_sweeps` belongs to the Jacobi path and is not read on the other.
+template<Scalar T, std::size_t N>
+EigenDecomposition<T, N> eigen_decompose(const Matrix<T, N, N>& S, std::size_t max_sweeps = 30 * N) {
+#if SPATIUM_DENSE_HAS_EIGEN
+    if constexpr (dense_uses_eigen<T, N>) {
+        (void)max_sweeps;
+        return detail::eigen_decompose_dense(S);
+    } else
+#endif
+    {
+        return eigen_decompose_jacobi(S, max_sweeps);
+    }
 }
 
 } // namespace algebra

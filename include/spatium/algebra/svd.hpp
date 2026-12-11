@@ -47,6 +47,18 @@
 #  include <cstddef>
 #endif
 
+// With Eigen3 compiled in, float, double and long double matrices with min(M, N) at or beyond
+// `dense_eigen_from` (algebra/eigen_decomp.hpp) go through Eigen::JacobiSVD, which does not square
+// A and so keeps the digits the normal-equation path below loses on an ill-conditioned input.
+// Measured on one E-core of an i5-1235U, double, loaded machine (native ns / Eigen ns), square:
+// N=3 530/945, 4 993/2260, 8 33613/15557, 16 247841/94535, 32 1.39e6/5.26e5, 96 4.88e7/1.54e7; a tall
+// 16 x 8 the other way, 9848/25748 (benchmarks/bench_eigen_decomp.cpp, median of 5): there the reason is the
+// digits, not the time -- on a matrix of condition 1e9 the normal equations put its smallest singular value
+// off by a factor of 40, Eigen within 1e-8 of it (tests/test_dense_dispatch.cpp).
+#if defined(SPATIUM_HAS_EIGEN) && SPATIUM_HAS_EIGEN && !defined(SPATIUM_BUILDING_MODULE)
+#  include <Eigen/SVD>
+#endif
+
 SPATIUM_EXPORT namespace spatium {
 inline namespace algebra {
 
@@ -79,8 +91,9 @@ Matrix<T, M, N> reconstruct(const SVDResult<T, M, N>& r) {
     return A;
 }
 
+// The always-available path, by name: A^T A through eigen_decompose_jacobi().
 template<Scalar T, std::size_t M, std::size_t N>
-SVDResult<T, M, N> svd(const Matrix<T, M, N>& A, std::size_t max_sweeps = 30 * N) {
+SVDResult<T, M, N> svd_normal(const Matrix<T, M, N>& A, std::size_t max_sweeps = 30 * N) {
     using std::sqrt;
     constexpr std::size_t K = SVDResult<T, M, N>::K;
 
@@ -89,7 +102,7 @@ SVDResult<T, M, N> svd(const Matrix<T, M, N>& A, std::size_t max_sweeps = 30 * N
     // ascending; SVD wants descending, so column src=N-1-k of eig is
     // placed into slot k below.
     Matrix<T, N, N> AtA = A.transpose() * A;
-    auto eig = eigen_decompose(AtA, max_sweeps);
+    auto eig = eigen_decompose_jacobi(AtA, max_sweeps);
 
     SVDResult<T, M, N> result;
     T sigma_max{};
@@ -149,6 +162,41 @@ SVDResult<T, M, N> svd(const Matrix<T, M, N>& A, std::size_t max_sweeps = 30 * N
     }
 
     return result;
+}
+
+#if defined(SPATIUM_HAS_EIGEN) && SPATIUM_HAS_EIGEN && !defined(SPATIUM_BUILDING_MODULE)
+// Eigen's two-sided Jacobi: full U (M x M) and V (N x N), of which the first K columns are the
+// thin form. Singular values come back sorted descending, as here.
+namespace detail {
+template<Scalar T, std::size_t M, std::size_t N>
+SVDResult<T, M, N> svd_dense(const Matrix<T, M, N>& A) {
+    constexpr std::size_t K = SVDResult<T, M, N>::K;
+    Eigen::JacobiSVD<Eigen::Matrix<T, static_cast<int>(M), static_cast<int>(N)>> solver;
+    solver.compute(eigen_view(A), (Eigen::ComputeFullU | Eigen::ComputeFullV));
+    SVDResult<T, M, N> r;
+    for (std::size_t k = 0; k < K; ++k) r.singular_values[k] = solver.singularValues()(static_cast<int>(k));
+    for (std::size_t c = 0; c < K; ++c) {
+        for (std::size_t row = 0; row < M; ++row) r.U(row, c) = solver.matrixU()(static_cast<int>(row), static_cast<int>(c));
+        for (std::size_t row = 0; row < N; ++row) r.V(row, c) = solver.matrixV()(static_cast<int>(row), static_cast<int>(c));
+    }
+    return r;
+}
+} // namespace detail
+#endif
+
+// Thin SVD by the path this build has for (T, M, N): Eigen where `dense_uses_eigen<T, min(M, N)>`,
+// the normal equations otherwise. `max_sweeps` belongs to the latter and is not read on the other.
+template<Scalar T, std::size_t M, std::size_t N>
+SVDResult<T, M, N> svd(const Matrix<T, M, N>& A, std::size_t max_sweeps = 30 * N) {
+#if defined(SPATIUM_HAS_EIGEN) && SPATIUM_HAS_EIGEN && !defined(SPATIUM_BUILDING_MODULE)
+    if constexpr (dense_uses_eigen<T, (M < N) ? M : N>) {
+        (void)max_sweeps;
+        return detail::svd_dense(A);
+    } else
+#endif
+    {
+        return svd_normal(A, max_sweeps);
+    }
 }
 
 } // namespace algebra
