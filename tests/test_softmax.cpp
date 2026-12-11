@@ -7,10 +7,13 @@
 // never saw. AdaGrad's first step is the rate times the sign of the gradient and no step
 // changes when every gradient is scaled. Each check gets a case it must fail: a learner whose
 // rate is zero, a step taken the wrong way, and plain gradient descent, whose steps do scale.
+// The cross-entropy from scores against the one from probabilities and its gradient against Dual;
+// at scores past where exp overflows it stays what it is, and the probabilities first do not.
 
 #include <spatium/algebra/analysis/optimize.hpp>
 #include <spatium/algebra/dual.hpp>
 #include <spatium/algebra/models/softmax.hpp>
+#include <spatium/statistics/information.hpp>
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -234,4 +237,46 @@ TEST_CASE("softmax: it learns the choices of a model it has only watched", "[sof
         REQUIRE(distribution_of(push, list)[move] < before);
         REQUIRE(distribution_of(pull, list)[move] > before);
     }
+}
+
+TEST_CASE("the cross-entropy from scores: the one from probabilities, its gradient Dual's, and no overflow", "[softmax][scores]") {
+    std::mt19937 rng(7);
+    std::normal_distribution<double> n(0, 3);
+    for (int round = 0; round < 20; ++round) {
+        std::vector<double> z(9);
+        for (double& v : z) v = n(rng);
+        const std::size_t y = std::size_t(round) % z.size();
+        std::vector<double> grad(z.size());
+        const double ce = cross_entropy_of_scores<double, double>(z, y, grad);
+        // against statistics::cross_entropy of the target and softmax(z)
+        std::vector<double> p(z.size()), target(z.size(), 0.0);
+        double sum = 0;
+        for (std::size_t c = 0; c < z.size(); ++c) sum += p[c] = std::exp(z[c]);
+        for (double& v : p) v /= sum;
+        target[y] = 1;
+        CHECK_THAT(ce, WithinAbs(statistics::cross_entropy<double>(target, p), 1e-13));
+        // each score's derivative through Dual
+        for (std::size_t k = 0; k < z.size(); ++k) {
+            std::vector<Dual<double>> zd(z.size());
+            for (std::size_t c = 0; c < z.size(); ++c) zd[c] = c == k ? Dual<double>::variable(z[c]) : Dual<double>(z[c]);
+            CHECK_THAT(grad[k], WithinAbs(cross_entropy_of_scores<Dual<double>, Dual<double>>(zd, y).deriv, 1e-14));
+        }
+    }
+    // a float score is read as a double: the same numbers as the scores widened first
+    const std::vector<float> zf{0.3f, -1.7f, 2.9f, 0.01f};
+    const std::vector<double> zw(zf.begin(), zf.end());
+    std::vector<double> gf(4), gw(4);
+    CHECK(cross_entropy_of_scores<double, float>(zf, 2, gf) == cross_entropy_of_scores<double, double>(zw, 2, gw));
+    CHECK(gf == gw);
+    // log_sum_exp: its top is the largest score, every term of its total at most 1, its value log sum exp
+    const LogSumExp<double> l = log_sum_exp(zw);
+    CHECK(l.top == double(2.9f));
+    CHECK_THAT(l.value(), WithinAbs(std::log(std::exp(zw[0]) + std::exp(zw[1]) + std::exp(zw[2]) + std::exp(zw[3])), 1e-15));
+    // scores near 1000: the shift by the largest makes them the scores less 1000, where the probabilities first are 0/0
+    const std::vector<double> big{1000.0, 998.5, 1001.25}, small{0.0, -1.5, 1.25};
+    const double at_big = cross_entropy_of_scores<double, double>(big, 1);
+    CHECK(std::isfinite(at_big));
+    CHECK_THAT(at_big, WithinAbs(cross_entropy_of_scores<double, double>(small, 1), 1e-12));
+    const double naive = -std::log(std::exp(big[1]) / (std::exp(big[0]) + std::exp(big[1]) + std::exp(big[2])));
+    CHECK_FALSE(std::isfinite(naive));
 }
