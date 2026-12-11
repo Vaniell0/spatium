@@ -336,6 +336,26 @@ TEST_CASE("Two sums over one vector merge only when they sum the same number of 
     CHECK(d(in) == 9.0);
 }
 
+// The four places that say when two ops are one -- content_id, canonical_key, the consing hash and its equality --
+// read one description of an op's parts. Three cases each of them once got wrong alone.
+TEST_CASE("An op is told apart by every part it has in every place that asks", "[field][consing]") {
+    const auto w = std::make_shared<const std::vector<double>>(std::vector<double>{1.0, 2.0, 3.0, 4.0});
+    // a layer over another vector computes another thing, though its weights are the same
+    const F over_a = *F::matvec("a", 2, 0, w), over_b = *F::matvec("b", 2, 0, w);
+    CHECK(over_a.content_id() != over_b.content_id());
+    CHECK_FALSE(bd::same_value(over_a, over_b));
+    CHECK(count_op(over_a + over_b, bd::Op::MatVec) == 2);
+    // a sum of "ab" is not a sum of "a" centred on "b": the names are texts with their lengths, not one run of letters
+    const F ab = F::sum("ab", 2), a_on_b = F::sum("a", 2, "b");
+    CHECK(ab.content_id() != a_on_b.content_id());
+    CHECK(count_op(ab + a_on_b, bd::Op::Sum) == 2);
+    // a pick with no weights has no exact description, and merging two of them neither reads nor crashes
+    const F none = F::pick(nullptr);
+    std::vector<std::uint64_t> key;
+    CHECK_FALSE(none.canonical_key(key));
+    CHECK(std::isnan((none + none)(0.0, 0.0)));
+}
+
 TEST_CASE("Constants merge by bit pattern, not by value", "[field][consing]") {
     // 0.0 and -0.0 compare equal and are different numbers (1/x).
     const F z = F{0.0} + F{-0.0};

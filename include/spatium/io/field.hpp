@@ -1253,71 +1253,7 @@ public:
                 if (k > 0) rec.push_back(num[n.a]);
                 if (k > 1) rec.push_back(num[n.b]);
                 if (k > 2) rec.push_back(num[n.c]);
-                switch (n.op) {
-                    case Op::Const:
-                        rec.push_back(bits_of(n.value));
-                        break;
-                    case Op::Noise:
-                        if (!n.noise) return false;
-                        for (auto byte : n.noise->permutation()) rec.push_back(byte);
-                        break;
-                    case Op::Gather:
-                        if (!n.table) return false;
-                        rec.push_back(n.table->size());
-                        for (const auto& p : *n.table)
-                            for (std::size_t j = 0; j < 3; ++j) rec.push_back(bits_of(p[j]));
-                        break;
-                    case Op::Net:
-                        if (!n.weights) return false;
-                        rec.push_back(n.weights->size());
-                        for (const auto& w : *n.weights) rec.push_back(bits_of(w));
-                        break;
-                    case Op::Opaque:
-                        if (n.serial == 0) return false;
-                        rec.push_back(n.serial);
-                        break;
-                    case Op::Sum:
-                        rec.push_back(n.n_in);
-                        for (const auto& name : {n.name, n.name2}) {
-                            rec.push_back(name.size());
-                            for (unsigned char ch : name) rec.push_back(ch);
-                        }
-                        break;
-                    case Op::Kernel:
-                        if (!n.kernel) return false;
-                        rec.push_back(n.n_in);
-                        rec.push_back(n.k);
-                        rec.push_back(n.kernel->vecs.size());
-                        for (const auto* name : kernel_names(n)) {
-                            rec.push_back(name->size());
-                            for (unsigned char ch : *name) rec.push_back(ch);
-                        }
-                        break;
-                    case Op::At:
-                        rec.push_back(n.k);
-                        rec.push_back(n.n_in);
-                        rec.push_back(n.name.size());
-                        for (unsigned char ch : n.name) rec.push_back(ch);
-                        break;
-                    case Op::Pick:
-                        if (!n.weights) return false;
-                        rec.push_back(n.weights->size());
-                        for (const auto& w : *n.weights) rec.push_back(bits_of(w));
-                        break;
-                    case Op::MatVec:
-                        if (!n.weights) return false;
-                        rec.push_back(n.n_in);
-                        rec.push_back(n.weights->size());
-                        for (const auto& w : *n.weights) rec.push_back(bits_of(w));
-                        rec.push_back(n.name.size());
-                        for (unsigned char ch : n.name) rec.push_back(ch);
-                        break;
-                    case Op::Symbol:
-                        rec.push_back(n.name.size());
-                        for (unsigned char ch : n.name) rec.push_back(ch);
-                        break;
-                    default: break;
-                }
+                if (!describe(n, [&](std::uint64_t w) { rec.push_back(w); })) return false;
                 // An op equal to one already numbered is that one, so the
                 // description does not depend on whether equal ops were
                 // merged when the field was built.
@@ -1361,65 +1297,7 @@ private:
         if (k > 1) h = detail::id_mix(h, ids_[n.b]);
         if (k > 2) h = detail::id_mix(h, ids_[n.c]);
         h = detail::id_mix(h, n.k);
-        switch (n.op) {
-            case Op::Const:
-                h = detail::id_mix(h, bits_of(n.value));
-                break;
-            case Op::Noise:
-                if (n.noise)
-                    for (auto byte : n.noise->permutation()) h = detail::id_mix(h, byte);
-                break;
-            case Op::Gather:
-                if (n.table) {
-                    h = detail::id_mix(h, n.table->size());
-                    for (const auto& p : *n.table)
-                        for (std::size_t j = 0; j < 3; ++j) h = detail::id_mix(h, bits_of(p[j]));
-                }
-                break;
-            case Op::Net:
-                if (n.weights) {
-                    h = detail::id_mix(h, n.weights->size());
-                    for (const auto& w : *n.weights) h = detail::id_mix(h, bits_of(w));
-                }
-                break;
-            case Op::Opaque:
-                h = detail::id_mix(h, n.serial);
-                break;
-            case Op::Sum:
-                h = detail::id_mix(h, n.n_in);
-                for (const auto& name : {n.name, n.name2})
-                    for (unsigned char ch : name) h = detail::id_mix(h, ch);
-                break;
-            case Op::Kernel:
-                h = detail::id_mix(h, n.n_in);
-                h = detail::id_mix(h, n.k);
-                for (const auto* name : kernel_names(n)) {
-                    h = detail::id_mix(h, name->size());
-                    for (unsigned char ch : *name) h = detail::id_mix(h, ch);
-                }
-                break;
-            case Op::At:
-                h = detail::id_mix(h, n.k);
-                h = detail::id_mix(h, n.n_in);
-                for (unsigned char ch : n.name) h = detail::id_mix(h, ch);
-                break;
-            case Op::Pick:
-                if (n.weights)
-                    for (const auto& w : *n.weights) h = detail::id_mix(h, bits_of(w));
-                break;
-            case Op::MatVec:
-                h = detail::id_mix(h, n.n_in);
-                if (n.weights) {
-                    h = detail::id_mix(h, n.weights->size());
-                    for (const auto& w : *n.weights) h = detail::id_mix(h, bits_of(w));
-                }
-                break;
-            case Op::Symbol:
-                h = detail::id_mix(h, n.name.size());
-                for (unsigned char ch : n.name) h = detail::id_mix(h, ch);
-                break;
-            default: break;
-        }
+        describe(n, [&](std::uint64_t w) { h = detail::id_mix(h, w); });
         return detail::id_finish(h);
     }
 
@@ -1462,6 +1340,109 @@ private:
         }
     }
 
+    // ── What an op is beyond its children and `k` ──────────────────────
+    //
+    // One description an op's kind names, read by all four places that must agree on when two ops are one:
+    // `canonical_key`, `content_id`, the consing hash and its equality. A part named here is read by each of them
+    // or by none, so a field one of them forgets -- a Sum's length once was -- cannot happen per place.
+    enum IdPart : unsigned {
+        kValue = 1, kNIn = 2, kName = 4, kName2 = 8, kWeights = 16, kTable = 32, kNoise = 64, kSerial = 128, kKernel = 256,
+    };
+    static constexpr unsigned id_parts(Op o) {
+        switch (o) {
+            case Op::Const:  return kValue;
+            case Op::Symbol: return kName;
+            case Op::At:     return kNIn | kName;
+            case Op::Sum:    return kNIn | kName | kName2;
+            case Op::Pick:   return kWeights;
+            case Op::MatVec: return kNIn | kWeights | kName;
+            case Op::Net:    return kWeights;
+            case Op::Kernel: return kNIn | kKernel;
+            case Op::Noise:  return kNoise;
+            case Op::Gather: return kTable;
+            case Op::Opaque: return kSerial;
+            default:         return 0;
+        }
+    }
+
+    // The hash reads at most this many words of an array: equal arrays share their first words, and equality reads them whole.
+    static constexpr std::size_t kHashWords = 32;
+
+    // The op's parts as words to `put`, a text or an array preceded by its length; at most `cap` words of an array.
+    // False when a part has no exact description: weights, a table, a noise or a kernel missing, a leaf with no serial.
+    template<class Put>
+    static bool describe(const FieldOp<T>& n, Put&& put, std::size_t cap = SIZE_MAX) {
+        const unsigned p = id_parts(n.op);
+        bool exact = true;
+        const auto text = [&](const std::string& t) { put(t.size()); for (unsigned char ch : t) put(ch); };
+        if (p & kValue) put(bits_of(n.value));
+        if (p & kNIn) put(n.n_in);
+        if (p & kName) text(n.name);
+        if (p & kName2) text(n.name2);
+        if (p & kWeights) {
+            if (!n.weights) exact = false;
+            else {
+                put(n.weights->size());
+                for (std::size_t i = 0; i < n.weights->size() && i < cap; ++i) put(bits_of((*n.weights)[i]));
+            }
+        }
+        if (p & kTable) {
+            if (!n.table) exact = false;
+            else {
+                put(n.table->size());
+                for (std::size_t i = 0; i < n.table->size() && 3 * i < cap; ++i)
+                    for (std::size_t j = 0; j < 3; ++j) put(bits_of((*n.table)[i][j]));
+            }
+        }
+        if (p & kNoise) {
+            if (!n.noise) exact = false;
+            else {
+                const auto& perm = n.noise->permutation();
+                for (std::size_t i = 0; i < perm.size() && i < cap; ++i) put(perm[i]);
+            }
+        }
+        if (p & kSerial) {
+            put(n.serial);
+            exact = exact && n.serial != 0;
+        }
+        if (p & kKernel) {
+            if (!n.kernel) exact = false;
+            else {
+                text(n.kernel->name);
+                put(n.kernel->vecs.size());
+                for (const auto& v : n.kernel->vecs) text(v);
+            }
+        }
+        return exact;
+    }
+
+    // Whether two ops of one kind have equal parts; a shared array is equal without reading it.
+    static bool same_parts(const FieldOp<T>& n, const FieldOp<T>& e) {
+        const unsigned p = id_parts(n.op);
+        const auto same_array = [](const auto& x, const auto& y, auto&& same) {
+            if (x == y) return true;
+            if (!x || !y || x->size() != y->size()) return false;
+            for (std::size_t i = 0; i < x->size(); ++i)
+                if (!same((*x)[i], (*y)[i])) return false;
+            return true;
+        };
+        if ((p & kValue) && !same_number(n.value, e.value)) return false;
+        if ((p & kNIn) && n.n_in != e.n_in) return false;
+        if ((p & kName) && n.name != e.name) return false;
+        if ((p & kName2) && n.name2 != e.name2) return false;
+        if ((p & kWeights) && !same_array(n.weights, e.weights, same_number)) return false;
+        if ((p & kTable) && !same_array(n.table, e.table, [](const Vec<T, 3>& x, const Vec<T, 3>& y) {
+                return same_number(x[0], y[0]) && same_number(x[1], y[1]) && same_number(x[2], y[2]);
+            })) return false;
+        if ((p & kNoise) && n.noise != e.noise && (!n.noise || !e.noise || n.noise->permutation() != e.noise->permutation()))
+            return false;
+        if ((p & kSerial) && n.serial != e.serial) return false;
+        if ((p & kKernel) && n.kernel != e.kernel &&
+            (!n.kernel || !e.kernel || n.kernel->name != e.kernel->name || n.kernel->vecs != e.kernel->vecs))
+            return false;
+        return true;
+    }
+
     static std::uint64_t mix(std::uint64_t h, std::uint64_t x) {
         h = (h ^ x) * 0x9e3779b97f4a7c15ull;
         return h ^ (h >> 32);
@@ -1475,43 +1456,7 @@ private:
         if (k > 1) h = mix(h, key.b);
         if (k > 2) h = mix(h, key.c);
         h = mix(h, n.k);
-        if (n.op == Op::Const) h = mix(h, bits_of(n.value));
-        if (n.op == Op::Symbol)
-            for (unsigned char ch : n.name) h = mix(h, ch);
-        if (n.op == Op::Sum) {
-            h = mix(h, n.n_in);
-            for (const auto& name : {n.name, n.name2}) for (unsigned char ch : name) h = mix(h, ch);
-        }
-        if (n.op == Op::Kernel) {
-            h = mix(h, n.n_in);
-            h = mix(h, n.k);
-            for (const auto* name : kernel_names(n)) { h = mix(h, name->size()); for (unsigned char ch : *name) h = mix(h, ch); }
-        }
-        if (n.op == Op::At) { h = mix(h, n.k); h = mix(h, n.n_in); for (unsigned char ch : n.name) h = mix(h, ch); }
-        if (n.op == Op::Pick) {
-            h = mix(h, n.weights->size());
-            for (const auto& w : *n.weights) h = mix(h, bits_of(w));
-        }
-        if (n.op == Op::MatVec) {
-            h = mix(h, n.n_in);
-            h = mix(h, n.weights->size());
-            for (const auto& w : *n.weights) h = mix(h, bits_of(w));
-            for (unsigned char ch : n.name) h = mix(h, ch);
-        }
-        if (n.op == Op::Noise) {
-            std::uint64_t w[4];
-            std::memcpy(w, n.noise->permutation().data(), sizeof w);
-            for (auto x : w) h = mix(h, x);
-        }
-        if (n.op == Op::Gather) {
-            h = mix(h, n.table->size());
-            if (!n.table->empty())
-                for (std::size_t j = 0; j < 3; ++j) h = mix(h, bits_of((*n.table)[0][j]));
-        }
-        if (n.op == Op::Net) {
-            h = mix(h, n.weights->size());
-            for (const auto& w : *n.weights) h = mix(h, bits_of(w));
-        }
+        describe(n, [&](std::uint64_t w) { h = mix(h, w); }, kHashWords);
         return h;
     }
 
@@ -1521,53 +1466,7 @@ private:
         const auto k = arity(n.op);
         if ((k > 0 && key.a != e.a) || (k > 1 && key.b != e.b) || (k > 2 && key.c != e.c))
             return false;
-        switch (n.op) {
-            case Op::Const:
-                return same_number(n.value, e.value);
-            case Op::Symbol:
-                return n.name == e.name;
-            case Op::At:
-                return n.name == e.name && n.k == e.k && n.n_in == e.n_in;
-            case Op::Kernel:
-                return n.n_in == e.n_in && n.k == e.k && n.kernel && e.kernel &&
-                       n.kernel->name == e.kernel->name && n.kernel->vecs == e.kernel->vecs;
-            case Op::Sum:
-                return n.n_in == e.n_in && n.name == e.name && n.name2 == e.name2;
-            case Op::Pick: {
-                if (!n.weights || !e.weights) return n.weights == e.weights;
-                if (n.weights->size() != e.weights->size()) return false;
-                for (std::size_t i = 0; i < n.weights->size(); ++i)
-                    if (!same_number((*n.weights)[i], (*e.weights)[i])) return false;
-                return true;
-            }
-            case Op::MatVec: {
-                if (n.name != e.name || n.n_in != e.n_in || n.k != e.k || !n.weights || !e.weights) return false;
-                if (n.weights == e.weights) return true;
-                if (n.weights->size() != e.weights->size()) return false;
-                for (std::size_t i = 0; i < n.weights->size(); ++i)
-                    if (!same_number((*n.weights)[i], (*e.weights)[i])) return false;
-                return true;
-            }
-            case Op::Noise:
-                return n.noise == e.noise || n.noise->permutation() == e.noise->permutation();
-            case Op::Gather: {
-                if (n.table == e.table) return true;
-                if (n.table->size() != e.table->size()) return false;
-                for (std::size_t i = 0; i < n.table->size(); ++i)
-                    for (std::size_t j = 0; j < 3; ++j)
-                        if (!same_number((*n.table)[i][j], (*e.table)[i][j])) return false;
-                return true;
-            }
-            case Op::Net: {
-                if (n.weights == e.weights) return true;
-                if (n.weights->size() != e.weights->size()) return false;
-                for (std::size_t i = 0; i < n.weights->size(); ++i)
-                    if (!same_number((*n.weights)[i], (*e.weights)[i])) return false;
-                return true;
-            }
-            default:
-                return true;
-        }
+        return same_parts(n, e);
     }
 
     static Key key_of(const FieldOp<T>& n) { return Key{&n, n.a, n.b, n.c}; }
