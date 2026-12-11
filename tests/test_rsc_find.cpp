@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -103,4 +104,22 @@ TEST_CASE("rsc_find: the reference is a closed form at L3, else the Real50 lift"
 
 TEST_CASE("rsc_find: an edge with no emission is refused", "[rsc][find]") {
     CHECK_THROWS_AS(rsc_find::emit_route(graph(), {9}), std::invalid_argument);
+}
+
+TEST_CASE("rsc_find: the entropy of the routes counts distinct agreeing ones and the gain in calls", "[rsc][find][energy]") {
+    const auto& g = graph();
+    rsc_find::Target t{"S", "distance", {{0}, {4, 5}, {1, 2, 3}}, 0, "member closed form, L3", {}, {}, {}};
+    t.rows[0].calls = 2, t.rows[1].calls = 2, t.rows[2].calls = 1;
+    t.outcome[0] = {"reference", ""}, t.outcome[1] = {"agrees", ""}, t.outcome[2] = {"witness", ""};
+    // the closed form, its chain lifted to Real50 (another arithmetic: another variant), and the derivation
+    auto e = rsc_find::entropy(g, {t});
+    CHECK(e.routes == 3);
+    CHECK(std::abs(e.variety - std::log2(3.0)) < 1e-12);
+    CHECK(std::abs(e.gain - 1.0) < 1e-12);   // the derivation makes half the reference's calls
+    // the case it must fail: a route that disagrees adds no variety, and a slower best gives no negative gain
+    t.outcome[2] = {"disagrees", ""};
+    t.rows[0].calls = 1;
+    e = rsc_find::entropy(g, {t});
+    CHECK(e.routes == 2);
+    CHECK(e.gain == 0);
 }
