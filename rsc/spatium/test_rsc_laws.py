@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The parts of rsc_laws that need no compiler: what a snapshot comparison reports, what becomes a task.
+"""The part of rsc_laws that needs no compiler: what becomes a task.
 
     python3 rsc/spatium/test_rsc_laws.py
 
-The evaluation itself is held by `rsc_laws.py check` in CI; this holds the rules applied to its
-output, on a snapshot small enough to read.
+What a comparison with the snapshot reports is C++ (rsc/core/law_engine.hpp `changes`, held by
+tests/test_law_record.cpp); this holds what the report makes a task, on a snapshot small enough to read.
 """
 import pathlib
 import sys
@@ -30,26 +30,6 @@ DATA = {
         law("u", "log(p,exp(p,u))", "1111100000", "1111111111"),   # half: a class, not a defect
     ],
 }
-
-
-class Changes(unittest.TestCase):
-    def test_same_bits_are_no_change(self):
-        self.assertEqual(rl.changes_of(DATA, ["B", "J"], ["0\t11\t11", "1\t10\t11", "2\t10\t11"]), [])
-
-    def test_a_law_that_stops_holding_is_reported(self):
-        out = rl.changes_of(DATA, ["B"], ["0\t1\t1", "1\t0\t1", "2\t1\t1"])
-        self.assertEqual(out, ["B: q = exp(p,log(p,q)) held, now fails"])
-
-    def test_a_law_that_starts_holding_is_reported_too(self):
-        out = rl.changes_of(DATA, ["J"], ["0\t1\t1", "1\t1\t1", "2\t0\t1"])
-        self.assertEqual(out, ["J: q = exp(p,log(p,q)) failed, now holds"])
-
-    def test_a_law_of_every_space_may_be_undefined_on_one(self):
-        self.assertEqual(rl.changes_of(DATA, ["C"], ["0\t0\t0", "1\t1\t1", "2\t1\t1"]), [])
-
-    def test_a_law_of_every_space_failing_where_defined_is_reported(self):
-        out = rl.changes_of(DATA, ["C"], ["0\t0\t1", "1\t1\t1", "2\t1\t1"])
-        self.assertEqual(out, ["C: d(q,p) = d(p,q) held, now fails"])
 
 
 class Tasks(unittest.TestCase):

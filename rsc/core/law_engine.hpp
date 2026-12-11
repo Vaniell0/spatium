@@ -19,11 +19,15 @@
 // smaller ones by equality, congruence or a constant factor, and prints the rest as JSON.
 #pragma once
 
+#include "graph.hpp"   // its JSON reader, for a recorded set of laws
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -516,6 +520,70 @@ template<class Sig> int check(World<Sig>& w, const std::function<int(const std::
         std::printf("%s\t%s\t%s\n", f[0].c_str(), v.hold.c_str(), v.defined.c_str());
     }
     return 0;
+}
+
+// A law as `report` recorded it: its sides as text and in prefix form, and on which of the record's spaces it held
+// and was defined ("all", or a character a space).
+struct Recorded { std::string lhs, rel, rhs, lhs_form, rhs_form, hold, defined; };
+struct Record { std::vector<std::string> spaces; std::vector<Recorded> laws; };
+
+inline Record read_record(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("cannot read " + path);
+    std::stringstream text;
+    text << in.rdbuf();
+    const auto doc = json::parse(text.str());
+    if (!doc) throw std::runtime_error(path + ": " + doc.error());
+    const auto str = [&](const json::Value& o, const char* k) {
+        const json::Value* v = o.get(k);
+        if (!v || !v->is_string()) throw std::runtime_error(path + ": a law without \"" + std::string(k) + "\"");
+        return v->string();
+    };
+    Record r;
+    const json::Value *spaces = doc->get("spaces"), *laws = doc->get("laws");
+    if (!spaces || !spaces->is_array() || !laws || !laws->is_array()) throw std::runtime_error(path + ": no spaces or laws");
+    for (const auto& s : spaces->array()) r.spaces.push_back(s.string());
+    for (const auto& l : laws->array())
+        r.laws.push_back({str(l, "lhs"), str(l, "rel"), str(l, "rhs"), str(l, "lhs_form"), str(l, "rhs_form"), str(l, "hold"), str(l, "defined")});
+    return r;
+}
+
+// Where the recorded laws now hold or are defined otherwise than recorded, on the world's spaces (each one of the
+// record's): a line a change. A law of every space that a space cannot now ask is no change.
+template<class Sig> std::vector<std::string> changes(World<Sig>& w, const Record& rec, const std::function<int(const std::string&)>& parse) {
+    std::vector<std::size_t> column;
+    for (const auto& s : w.spaces) {
+        const auto at = std::find(rec.spaces.begin(), rec.spaces.end(), s->name);
+        if (at == rec.spaces.end()) throw std::runtime_error("a space the record does not have: " + s->name);
+        column.push_back(std::size_t(at - rec.spaces.begin()));
+    }
+    std::vector<std::string> out;
+    for (const auto& L : rec.laws) {
+        const Verdict v = verdict(w, parse(L.lhs_form), L.rel, parse(L.rhs_form));
+        for (std::size_t k = 0; k < w.spaces.size(); ++k) {
+            const bool all = L.hold == "all";
+            bool was_h = all || L.hold[column[k]] == '1', was_d = L.defined == "all" || L.defined[column[k]] == '1';
+            const bool now_h = v.hold[k] == '1', now_d = v.defined[k] == '1';
+            if (all && !now_d) was_h = was_d = false;
+            if (was_h == now_h && was_d == now_d) continue;
+            const char* what = was_h && !now_h ? "held, now fails" : now_h && !was_h ? "failed, now holds"
+                             : now_d ? "is now defined" : "is no longer defined";
+            out.push_back(w.spaces[k]->name + ": " + L.lhs + " " + L.rel + " " + L.rhs + " " + what);
+        }
+    }
+    return out;
+}
+
+// The recorded laws at `path` evaluated again on the world's spaces; any change printed and failed. A law that now
+// fails is a regression; one that now holds is a gain, taken by discovering again.
+template<class Sig> int hold(World<Sig>& w, const std::string& path, const std::function<int(const std::string&)>& parse) {
+    const Record rec = read_record(path);
+    const auto ch = changes(w, rec, parse);
+    std::string names;
+    for (const auto& s : w.spaces) names += (names.empty() ? "" : ", ") + s->name;
+    std::printf("%zu laws checked on %zu spaces (%s): %zu changes\n", rec.laws.size(), w.spaces.size(), names.c_str(), ch.size());
+    for (const auto& c : ch) std::printf("  %s\n", c.c_str());
+    return ch.empty() ? 0 : 1;
 }
 
 }  // namespace rsc::laws
