@@ -344,7 +344,7 @@ TEST_CASE("to_trace: a parameter is drawn at the value chosen for it, and what a
           "[document][build_dsl]") {
     const char* const text = "p in [0.5, 4]\nS0 = sphere(p)\n";
     const std::string latex = scene_latex(text, {{"p", 1.0}});
-    CHECK(latex == "\\begin{aligned}\np &= 1,\\quad p \\in \\left[0.5, 4\\right] \\\\\nS_{0} &= \\operatorname{sphere}\\left(1\\right)\n\\end{aligned}");
+    CHECK(latex == "\\begin{aligned}\n& p \\in \\left[0.5, 4\\right] \\;\\Rightarrow\\; p = 1 \\\\\nS_{0} &= \\operatorname{sphere}\\left(1\\right)\n\\end{aligned}");
     CHECK(scene_latex(text) == "p: a parameter on [0.5, 4], drawn at a value it is not given");
     CHECK(scene_latex(text, {{"p", 5.0}}) == "p: choose(p): the value is not on its interval");
     CHECK(scene_latex("I = integral t dt on [0, 1]\nS = sphere(I)") == "I: an integral, which is not a number a scene takes");

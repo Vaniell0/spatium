@@ -76,7 +76,7 @@ inline Result<DocumentScene> to_trace(const Document& doc,
                     const auto it = std::ranges::find(chosen, d.name, &std::pair<std::string, double>::first);
                     if (it == chosen.end())
                         return refuse(d, std::format("a parameter on [{}, {}], drawn at a value it is not given", d.lo.text, d.hi.text));
-                    t.choose(d.name, it->second, detail::scene_number(t, d.lo, "lo"), detail::scene_number(t, d.hi, "hi"));
+                    t.choose(d.name, it->second, detail::scene_number(t, d.lo, "lo"), detail::scene_number(t, d.hi, "hi"), &d);
                     break;
                 }
                 case StatementKind::Root: {
@@ -84,7 +84,7 @@ inline Result<DocumentScene> to_trace(const Document& doc,
                     // an equation written `= 0` is handed over as its left side, so the scene says it as written
                     const bool zero = d.rhs.field.free_symbols().empty() && d.rhs.field(0.0, 0.0) == 0.0;
                     t.let(d.name, zero ? d.value.field : d.value.field - d.rhs.field, detail::scene_number(t, d.lo, "lo"),
-                          detail::scene_number(t, d.hi, "hi"));
+                          detail::scene_number(t, d.hi, "hi"), &d);
                     break;
                 }
                 case StatementKind::Integral: return refuse(d, "an integral, which is not a number a scene takes");
