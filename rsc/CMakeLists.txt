@@ -121,3 +121,8 @@ if(SPATIUM_BUILD_TESTS)
     add_test(NAME categorical_laws_hold COMMAND categorical_laws hold ${PROJECT_SOURCE_DIR}/rsc/spatium/categorical-laws.json)
     set_tests_properties(categorical_laws_hold PROPERTIES LABELS rsc)
 endif()
+
+# rsc_energy: the parts of the free energy a project is lowered along; for now L, read off a module's -O0 IR.
+add_executable(rsc_energy spatium/rsc_energy.cpp)
+target_include_directories(rsc_energy PRIVATE ${PROJECT_SOURCE_DIR})
+target_compile_features(rsc_energy PRIVATE cxx_std_23)
