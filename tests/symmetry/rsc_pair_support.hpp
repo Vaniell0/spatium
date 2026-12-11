@@ -1,8 +1,8 @@
 #pragma once
 
-// What the pairs written by rsc/spatium/rsc_find.py share, and what the finder's own runs use.
+// What the pairs written by rsc_find (rsc/spatium/find.hpp) share, and what the finder's own runs use.
 //
-// A route found in the typed graph (rsc/spatium/graph.json) is turned into C++ by rsc/spatium/emit.py:
+// A route found in the typed graph (rsc/spatium/graph.json) is turned into C++ by rsc/spatium/find.hpp:
 // one function per edge, the last one the route. Nothing here is per route. This header is the part
 // that is the same for every route:
 //

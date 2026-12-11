@@ -57,7 +57,41 @@ if(SPATIUM_BOOST)
             target_compile_options(${_t} PRIVATE -O0 -w)
         endif()
     endforeach()
+
+    # rsc_find: the routes of the graph run against their references (find.hpp). rsc_find_emit writes the routes into
+    # eight translation units of the build whenever graph.json changes; a route that does not compile fails this build.
+    find_package(Threads REQUIRED)
+    add_executable(rsc_find_emit spatium/rsc_find_emit.cpp)
+    target_include_directories(rsc_find_emit PRIVATE ${PROJECT_SOURCE_DIR})
+    target_compile_features(rsc_find_emit PRIVATE cxx_std_23)
+    set(_find_dir ${CMAKE_CURRENT_BINARY_DIR}/find)
+    set(_shards)
+    foreach(_k RANGE 7)
+        list(APPEND _shards ${_find_dir}/rsc_find_shard_${_k}.cpp)
+    endforeach()
+    add_custom_command(OUTPUT ${_find_dir}/stamp
+        BYPRODUCTS ${_shards}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${_find_dir}
+        COMMAND rsc_find_emit ${PROJECT_SOURCE_DIR}/rsc/spatium/graph.json ${_find_dir} 8
+        COMMAND ${CMAKE_COMMAND} -E touch ${_find_dir}/stamp
+        DEPENDS rsc_find_emit ${PROJECT_SOURCE_DIR}/rsc/spatium/graph.json
+        COMMENT "Writing the routes of the graph")
+    add_executable(rsc_find spatium/rsc_find.cpp ${_shards} ${_find_dir}/stamp)
+    target_include_directories(rsc_find PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/include
+                               ${PROJECT_SOURCE_DIR}/tests/connectivity ${PROJECT_SOURCE_DIR}/tests/symmetry)
+    target_link_libraries(rsc_find PRIVATE Boost::headers Threads::Threads)
+    target_compile_definitions(rsc_find PRIVATE SPATIUM_HAS_BOOST_MULTIPRECISION=1 RSC_FIND_SHARDS=8
+                               RSC_GRAPH_JSON="${PROJECT_SOURCE_DIR}/rsc/spatium/graph.json"
+                               RSC_FIND_REPORT="${PROJECT_SOURCE_DIR}/rsc/spatium/find-report.md"
+                               RSC_FIND_PAIRS="${PROJECT_SOURCE_DIR}/tests/symmetry/pairs")
+    target_compile_features(rsc_find PRIVATE cxx_std_23)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(rsc_find PRIVATE -w)
+    endif()
+
     if(SPATIUM_BUILD_TESTS)
+        add_test(NAME rsc_find_up_to_date COMMAND rsc_find --all --check)
+        set_tests_properties(rsc_find_up_to_date PROPERTIES LABELS rsc)
         add_test(NAME rsc_graph_up_to_date COMMAND gen_graph --check)
         set_tests_properties(rsc_graph_up_to_date PROPERTIES LABELS rsc)
     endif()

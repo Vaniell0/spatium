@@ -169,13 +169,12 @@ jobs:
             exit 1
           fi
 
-  # The finder: every route of the graph turned into C++, compiled, run against its reference, and the
-  # outcome recorded. Regenerates rsc/spatium/find-report.md and the witness pairs
-  # tests/symmetry/pairs/rsc_*.cpp in memory and compares; the pairs themselves run in the unit tests.
-  rsc-find:
-    name: rsc_find report and witness pairs are up to date
+  # The rules of the Python that is left in rsc/spatium (the laws' discovery, the judge). The graph, the finder and
+  # the laws themselves are ctest's (label rsc), in every build that runs it.
+  rsc-rules:
+    name: rsc rules of the laws and the judge
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 30
     needs: changes
     if: needs.changes.outputs.rsc == 'true'
     steps:
@@ -185,12 +184,6 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-
-      - name: The rules of the finder (what a route becomes, the reference, independence)
-        run: python3 rsc/spatium/test_rsc_find.py
-
-      - name: Regenerate and compare
-        run: nix develop --command bash -c 'python3 rsc/spatium/rsc_find.py --all --check -j 4'
 
       # The laws of the spaces: rsc/spatium/laws.json is what rsc_laws.py discover found; ctest evaluates
       # each law again on every space of the matrix (`rsc_laws_<space>`, label rsc), in every build that runs it.

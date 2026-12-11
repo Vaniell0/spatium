@@ -11,7 +11,7 @@ of heavy jobs, whether they must run:
     matrix  the connectivity matrix (only what its cells read)
     rsc     the RSC checks: rsc/core stays free of the library, rsc/spatium/graph.json is what its
             generator makes of the headers and the matrix, and the report and the witness pairs
-            are what rsc_find.py makes of the graph
+            are what rsc_find makes of the graph
 
 Used by the `changes` job of .github/workflows/ci.yml, which prints `code=`, `matrix=` and `rsc=`
 lines for $GITHUB_OUTPUT. Without a usable base (a first push, a scheduled or manual run)
@@ -51,9 +51,9 @@ MATRIX_INPUTS = [
 ]
 
 # What rsc/ reads or is: the graph of the library is generated from every concept under include/
-# and from the matrix's expected levels (and the generator imports gen_connectivity.py), so any
+# and from the matrix's expected levels so any
 # header change can change it, and so can the sampler and the pair machinery the finder runs routes on
-# (rsc_find.py --check). A Markdown file under rsc/ changes nothing.
+# (rsc_find --all --check). A Markdown file under rsc/ changes nothing.
 RSC_INPUTS = [
     r"^rsc/(?!.*\.md$)",
     r"^include/spatium/",
@@ -105,7 +105,7 @@ def selftest():
         (["rsc/core/graph.hpp"], (True, False, True)),
         (["rsc/spatium/graph.json"], (True, False, True)),
         (["rsc/spatium/gen_graph.cpp", "rsc/README.md"], (True, False, True)),
-        (["rsc/spatium/rsc_find.py"], (True, False, True)),
+        (["rsc/spatium/find.hpp"], (True, False, True)),
         (["tests/symmetry/rsc_pair_support.hpp"], (True, False, True)),
         (["tests/symmetry/pairs/rsc_Sphere_2_distance.cpp"], (True, False, True)),
         (["tests/symmetry/pairs/sphere_exp_log.cpp"], (True, False, False)),
