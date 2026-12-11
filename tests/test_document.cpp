@@ -125,7 +125,8 @@ TEST_CASE("document: a root's relation may be an inequality", "[document]") {
     CHECK_FALSE(bd::same_document(*doc, *bd::read_document("x: x^2 - 4 > 0 on [-5, 5]\ny: 1 - y < 0\n")));
     CHECK_FALSE(bd::read_document("x, y: x + y > 1, x - y = 0").has_value());
     // the table a page takes the relations from is the reader's: each is read and printed back
-    for (const auto rel : bd::relations) {
+    for (const auto& r : bd::relations) {
+        const std::string_view rel = r.written;
         const std::string text = std::format("x: x - 1 {} 0\n", rel);
         const auto one = bd::read_document(text);
         REQUIRE(one.has_value());
@@ -355,4 +356,23 @@ TEST_CASE("to_trace: a parameter is drawn at the value chosen for it, and what a
     CHECK(scene_latex("r = 1") == "the document has no shape");
     // a builder's own refusal, named by the line it came from: an open base has no offset
     CHECK(scene_latex("S = flake(1, 1, 0.1)\nT = offset(S, 0.1)").starts_with("T: offset: the base surface has an edge"));
+}
+
+// The relations are one table (io/field_mathjson.hpp); the line's reader of a relation is its own code, held to the table
+// here: every relation written reads back as itself, its MathJSON head names it, and where it does not hold is a relation
+// whose own negation is it.
+TEST_CASE("Every relation of the table is read as written, named by its head, and undone by its negation", "[document]") {
+    namespace bd = spatium::io::build;
+    for (const auto& r : bd::relations) {
+        const std::string line = std::string(r.written) + " 0";  // the reader keeps a view of it
+        bd::FieldReader reader(line, "", "");
+        CHECK(bd::detail::relation(reader) == r.written);
+        CHECK(bd::relation_headed(r.mathjson) == &r);
+        CHECK(bd::detail::mathjson_relation_of(spatium::io::JsonValue(std::string(r.mathjson))) == r.written);
+        if (r.written == "=") continue;
+        const bd::Relation* other = bd::relation_written(r.negation);
+        REQUIRE(other != nullptr);
+        CHECK(other->negation == r.written);
+    }
+    CHECK(bd::relation_written("=<") == nullptr);
 }

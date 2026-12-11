@@ -88,8 +88,6 @@ inline constexpr ShapeOperation shape_operations[] = {
     {"union", "s", 1, true, "the shapes together"},
 };
 
-// The relations a root's sides may stand in, as written.
-inline constexpr std::string_view relations[] = {"=", "<", "<=", ">", ">="};
 
 namespace detail {
 
@@ -311,9 +309,10 @@ inline std::string relation(FieldReader& r) {
     return {};
 }
 
-// A relation as LaTeX: \le and \ge for the two that hold at their ends.
+// A relation as LaTeX, by its row of `relations`.
 inline std::string relation_latex(std::string_view rel) {
-    return rel == "<=" ? "\\le" : rel == ">=" ? "\\ge" : std::string(rel);
+    const Relation* r = relation_written(rel);
+    return r ? std::string(r->latex) : std::string(rel);
 }
 
 // the variable an integral names by its d: the word d<name> standing before `on [`
@@ -896,11 +895,8 @@ namespace detail {
 
 // the relation a MathJSON head is, as the line writes it, or none
 inline std::string_view mathjson_relation_of(const JsonValue& head) {
-    static constexpr std::pair<std::string_view, std::string_view> heads[]{
-        {"Equal", "="}, {"Less", "<"}, {"LessEqual", "<="}, {"Greater", ">"}, {"GreaterEqual", ">="}};
-    for (const auto& [name, written] : heads)
-        if (head.is_string() && head.as_string() == name) return written;
-    return {};
+    const Relation* r = head.is_string() ? relation_headed(head.as_string()) : nullptr;
+    return r ? r->written : std::string_view{};
 }
 
 // Where a row departs from a pattern it holds to: the innermost node with a head about the place.

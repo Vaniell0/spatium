@@ -903,7 +903,7 @@ inline Object sheet_of(const Evaluation& e, const spatium::io::build::Document& 
             }
         } else {
             offer("Where it is equal", as("="));
-            offer("Where it does not hold", as(rel == "<" ? ">=" : rel == "<=" ? ">" : rel == ">" ? "<=" : "<"));
+            offer("Where it does not hold", as(std::string(bd::relation_written(rel)->negation)));
         }
     }
     if (!next.empty()) section("Next", true, "next", next, Object{{"gist", std::format("{} question{}", next.size(), next.size() == 1 ? "" : "s")}});

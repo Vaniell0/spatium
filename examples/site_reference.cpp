@@ -113,6 +113,7 @@ std::string reference() {
     // every head the reader takes -- a form, a composition, or a function of the language by its row
     std::vector<std::string_view> heads;
     for (const auto& h : bd::mathjson_heads) heads.push_back(h.name);
+    for (const auto& r : bd::relations) heads.push_back(r.mathjson);
     for (const auto& f : bd::functions)
         if (!f.mathjson.empty()) heads.push_back(f.mathjson);
     for (const auto h : heads) {
@@ -136,6 +137,8 @@ std::string reference() {
         std::string reads;   // what the reader makes of it, as field_mathjson.hpp says
         for (const auto& h : bd::mathjson_heads)
             if (h.name == n.head) reads = std::string(h.caption);
+        for (const auto& r : bd::relations)
+            if (r.mathjson == n.head) reads = std::string(r.caption);
         for (const auto& g : bd::functions)
             if (g.mathjson == n.head) reads = std::string(g.name) + (g.arity == 1 ? "(a)" : "(a, b)");
         functions.push_back(Object{{"head", n.head}, {"form", n.form}, {"reads", reads}, {"name", f ? std::string(f->name) : std::string()}, {"arity", f ? f->arity : 1},
@@ -218,8 +221,8 @@ std::string reference() {
     }
     Array statements, relations, routes, arithmetics, shapes, guarantees;
     for (const auto k : bd::statement_kinds) statements.push_back(Object{{"name", bd::statement_kind_name(k)}});
-    for (const auto r : bd::relations)
-        relations.push_back(Object{{"written", std::string(r)}, {"latex", bd::detail::relation_latex(r)}});
+    for (const auto& r : bd::relations)
+        relations.push_back(Object{{"written", std::string(r.written)}, {"latex", std::string(r.latex)}});
     for (const auto& r : spatium::answer::route_table) routes.push_back(Object{{"name", r.name}, {"caption", r.caption}});
     for (const auto a : spatium::answer::arithmetics) arithmetics.push_back(Object{{"name", spatium::answer::arithmetic_name(a)}});
     for (const auto& o : bd::shape_operations)
@@ -264,7 +267,7 @@ std::string language_ts() {
     list("operators", "Operator", names(bd::operators, [](const auto& o) { return o.written; }));
     list("constants", "Constant", names(bd::constants, [](const auto& c) { return c.name; }));
     list("statements", "StatementKind", names(bd::statement_kinds, bd::statement_kind_name));
-    list("relations", "Relation", names(bd::relations, [](std::string_view r) { return r; }));
+    list("relations", "Relation", names(bd::relations, [](const bd::Relation& r) { return r.written; }));
     list("routes", "Route", names(spatium::answer::route_table, [](const auto& r) { return r.name; }));
     list("arithmetics", "Arithmetic", names(spatium::answer::arithmetics, spatium::answer::arithmetic_name));
     list("shapes", "ShapeOperation", names(bd::shape_operations, [](const auto& o) { return o.name; }));

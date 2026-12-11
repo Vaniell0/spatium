@@ -45,6 +45,31 @@
 
 SPATIUM_EXPORT namespace spatium::io::build {
 
+// The relations two sides may stand in, each once: as a line writes it, as LaTeX, as MathJSON's head, the relation
+// where it does not hold (none for an equation), and what the reader makes of the head. A document's statements,
+// the formula editor's rows and the answers all read this table, so a relation is added in one row.
+struct Relation {
+    std::string_view written, latex, mathjson, negation, caption;
+};
+
+inline constexpr std::array<Relation, 5> relations{{
+    {"=", "=", "Equal", "", "a = b, the equation of a root"},
+    {"<", "<", "Less", ">=", "a < b, an inequality"},
+    {"<=", "\\le", "LessEqual", ">", "a <= b, an inequality"},
+    {">", ">", "Greater", "<=", "a > b, an inequality"},
+    {">=", "\\ge", "GreaterEqual", "<", "a >= b, an inequality"},
+}};
+
+// The relation written so, or the one MathJSON names by this head; none when there is none.
+inline const Relation* relation_written(std::string_view written) {
+    const auto r = std::ranges::find(relations, written, &Relation::written);
+    return r == relations.end() ? nullptr : &*r;
+}
+inline const Relation* relation_headed(std::string_view head) {
+    const auto r = std::ranges::find(relations, head, &Relation::mathjson);
+    return r == relations.end() ? nullptr : &*r;
+}
+
 // A MathJSON head that is not a function of the language: a form (a sum, a power, a fraction) or a
 // composition the language writes out (`Tan` is sin / cos). A function the language has is read by
 // the head its row of `functions` names (field_parse.hpp), so the two tables cannot disagree.
@@ -54,7 +79,7 @@ struct MathJsonHead {
     std::string_view caption;
 };
 
-inline constexpr std::array<MathJsonHead, 23> mathjson_heads{{
+inline constexpr std::array<MathJsonHead, 18> mathjson_heads{{
     {"Add", 2, -1, "a + b + ..."},
     {"Subtract", 2, 2, "a - b"},
     {"Negate", 1, 1, "-a"},
@@ -72,11 +97,6 @@ inline constexpr std::array<MathJsonHead, 23> mathjson_heads{{
     {"Tan", 1, 1, "sin(a) / cos(a)"},
     {"Boole", 1, 1, "[a < b], an Iverson bracket: less(a, b)"},
     {"Delimiter", 1, 1, "(a)"},
-    {"Equal", 2, 2, "a = b, the equation of a root"},
-    {"Less", 2, 2, "a < b, an inequality"},
-    {"LessEqual", 2, 2, "a <= b, an inequality"},
-    {"Greater", 2, 2, "a > b, an inequality"},
-    {"GreaterEqual", 2, 2, "a >= b, an inequality"},
     {"Error", 0, -1, "what the editor could not read"},
 }};
 
@@ -218,6 +238,8 @@ inline Result<Field<double>> mathjson_field(const JsonValue& v, const std::strin
         return apply(*f, std::move(arg));
     }
     if (head == "Open") return mathjson_error(path, "an open end; an interval here holds its ends, [a, b]");
+    if (relation_headed(head))
+        return mathjson_error(path, "an equation or an inequality stands only as a whole formula, of a root or of a set");
     const auto known = std::ranges::find_if(mathjson_heads, [&](const MathJsonHead& h) { return h.name == head; });
     if (known == mathjson_heads.end())
         return mathjson_error(path, std::format("'{}' is not in the language", head));
@@ -240,8 +262,6 @@ inline Result<Field<double>> mathjson_field(const JsonValue& v, const std::strin
         if (!y) return y;
         return inner == "Less" ? less(std::move(*x), *y) : less(std::move(*y), *x);
     }
-    if (head == "Equal" || head.starts_with("Less") || head.starts_with("Greater"))
-        return mathjson_error(path, "an equation or an inequality stands only as a whole formula, of a root or of a set");
     if (n < known->min_args || (known->max_args >= 0 && n > known->max_args))
         return mathjson_error(path, known->min_args == known->max_args
                                         ? std::format("'{}' takes {} argument{}, not {}", head, known->min_args, known->min_args == 1 ? "" : "s", n)
