@@ -169,26 +169,6 @@ jobs:
             exit 1
           fi
 
-  # The typed graph of the library: concepts parsed from include/, which type satisfies which concept
-  # compiled (one translation unit per type), operations from core/access.hpp with the matrix's levels.
-  # Regenerated in a temporary directory and compared, like the connectivity matrix above.
-  rsc-graph:
-    name: rsc typed graph is up to date
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    needs: changes
-    if: needs.changes.outputs.rsc == 'true'
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: cachix/install-nix-action@v27
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-
-      - name: Regenerate and compare
-        run: nix develop --command bash -c 'python3 rsc/spatium/gen_graph.py --check -j 4'
-
   # The finder: every route of the graph turned into C++, compiled, run against its reference, and the
   # outcome recorded. Regenerates rsc/spatium/find-report.md and the witness pairs
   # tests/symmetry/pairs/rsc_*.cpp in memory and compares; the pairs themselves run in the unit tests.

@@ -1,4 +1,4 @@
-// The typed graph of the library (rsc/spatium/graph.json, made by rsc/spatium/gen_graph.py) and the
+// The typed graph of the library (rsc/spatium/graph.json, made by rsc/spatium/gen_graph.cpp) and the
 // first thing that reads it: a query for the routes to an operation.
 //
 // The graph is generated and committed, so it can go stale; the pair that catches that is declared

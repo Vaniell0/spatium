@@ -1,7 +1,7 @@
 ---
 date: 2026-10-20
 title: Routes are found in the graph, run, and certified against a reference
-files: [rsc/core/graph.hpp, rsc/spatium/gen_graph.py, rsc/spatium/graph.json, rsc/spatium/rsc_route.cpp, rsc/spatium/emit.py, rsc/spatium/rsc_find.py, rsc/spatium/test_rsc_find.py, rsc/spatium/find-report.md, tests/symmetry/rsc_pair_support.hpp, tests/test_rsc_graph.cpp, scripts/ci_changes.py]
+files: [rsc/core/graph.hpp, rsc/spatium/gen_graph.cpp, rsc/spatium/graph.json, rsc/spatium/rsc_route.cpp, rsc/spatium/emit.py, rsc/spatium/rsc_find.py, rsc/spatium/test_rsc_find.py, rsc/spatium/find-report.md, tests/symmetry/rsc_pair_support.hpp, tests/test_rsc_graph.cpp, scripts/ci_changes.py]
 open:
   - the independence rule is structural (no shared node of the graph); it cannot see what a node calls inside the library, so a product's member distance, which calls its factors, counts as independent of the product built from the same factors
   - five disagreements are listed in rsc/spatium/find-report.md and not investigated or fixed here (TorusChart exp_map over Dual, and the derived distance of TorusChart and SphereLevelSet against their member distance)

@@ -25,6 +25,44 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(rsc_laws PRIVATE -O2)
 endif()
 
+# gen_graph: the library as a typed graph, rsc/spatium/graph.json (gen_graph.cpp). graph_concepts reads the concepts
+# off the headers into a header of the build; the facts of each kind of type are compiled from it, unoptimised, since
+# they are constants. `gen_graph` writes the graph, the ctest rsc_graph_up_to_date fails where it would change.
+# Real50 is a scalar of the graph, so it needs Boost; it compiles nothing with Eigen, as the graph never did.
+if(SPATIUM_BOOST)
+    add_executable(graph_concepts spatium/graph_concepts.cpp)
+    target_compile_features(graph_concepts PRIVATE cxx_std_23)
+    file(GLOB_RECURSE _rsc_headers CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/include/spatium/*.hpp)
+    set(_concepts ${CMAKE_CURRENT_BINARY_DIR}/graph/graph_concepts.hpp)
+    add_custom_command(OUTPUT ${_concepts}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/graph
+        COMMAND graph_concepts ${PROJECT_SOURCE_DIR}/include ${_concepts}
+        DEPENDS graph_concepts ${_rsc_headers}
+        COMMENT "Reading the library's concepts")
+    add_executable(gen_graph spatium/gen_graph.cpp ${_concepts})
+    foreach(_kind 0 1 2 3)
+        add_library(gen_graph_facts_${_kind} OBJECT spatium/gen_graph_facts.cpp ${_concepts})
+        target_compile_definitions(gen_graph_facts_${_kind} PRIVATE RSC_FACTS_KIND=${_kind})
+        target_link_libraries(gen_graph PRIVATE gen_graph_facts_${_kind})
+        list(APPEND _graph_targets gen_graph_facts_${_kind})
+    endforeach()
+    foreach(_t gen_graph ${_graph_targets})
+        target_include_directories(${_t} PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/tests/connectivity
+                                   ${CMAKE_CURRENT_BINARY_DIR}/graph)
+        target_link_libraries(${_t} PRIVATE Boost::headers)
+        target_compile_definitions(${_t} PRIVATE SPATIUM_HAS_BOOST_MULTIPRECISION=1
+                                   RSC_GRAPH_JSON="${PROJECT_SOURCE_DIR}/rsc/spatium/graph.json")
+        target_compile_features(${_t} PRIVATE cxx_std_23)
+        if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(${_t} PRIVATE -O0 -w)
+        endif()
+    endforeach()
+    if(SPATIUM_BUILD_TESTS)
+        add_test(NAME rsc_graph_up_to_date COMMAND gen_graph --check)
+        set_tests_properties(rsc_graph_up_to_date PROPERTIES LABELS rsc)
+    endif()
+endif()
+
 # The recorded laws hold where they held: a test a space of the matrix (`ctest -R rsc_laws_S2` checks one), and one
 # for the distributions. A law that now fails is a regression; one that now holds is a gain, recorded by discovering again.
 if(SPATIUM_BUILD_TESTS)

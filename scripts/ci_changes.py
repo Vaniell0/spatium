@@ -104,7 +104,7 @@ def selftest():
         (["scripts/gen_connectivity.py"], (True, True, True)),
         (["rsc/core/graph.hpp"], (True, False, True)),
         (["rsc/spatium/graph.json"], (True, False, True)),
-        (["rsc/spatium/gen_graph.py", "rsc/README.md"], (True, False, True)),
+        (["rsc/spatium/gen_graph.cpp", "rsc/README.md"], (True, False, True)),
         (["rsc/spatium/rsc_find.py"], (True, False, True)),
         (["tests/symmetry/rsc_pair_support.hpp"], (True, False, True)),
         (["tests/symmetry/pairs/rsc_Sphere_2_distance.cpp"], (True, False, True)),

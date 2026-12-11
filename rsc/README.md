@@ -168,7 +168,7 @@ without the model in the loop.
 ## Where things are
 
 `rsc/core` is generic: a typed graph with the query for routes, and the tree search; it includes nothing of the
-library. `rsc/spatium` binds it to this library: the graph (`gen_graph.py`), the routes and their witness pairs
+library. `rsc/spatium` binds it to this library: the graph (`gen_graph`), the routes and their witness pairs
 (`rsc_find.py`), the laws, the judge and the fixer, each described in the root `CLAUDE.md`. The answer door the
 site calls, with the synthesis it runs, lives in the library, `include/spatium/answer/`: the boundary is who waits,
 not whether there is a search. What runs while a person waits, bounded and reproducible, is the library's; open-ended
