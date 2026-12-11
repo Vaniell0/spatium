@@ -69,6 +69,8 @@ struct GlslModule {
     bool slots = false;
 };
 
+namespace detail {
+
 // The Vulkan declarations of the i-th named vector -- its buffer, and the one function a MatVec calls on it
 // when the module has a weights buffer -- written into the prelude as the name is first met: a buffer's
 // declaration comes before the programs that read it.
@@ -103,8 +105,9 @@ inline std::string glsl_kernel_decl(std::uint32_t i, const KernelDef& def, const
 }
 
 // One reduction over the i-th (vector, centre) pair: the plain sum of the vector's `n` entries at the row, or,
-// with a centre, of their squared distances from the centre's entry at the head.
+// with a centre (UINT32_MAX for none), of their squared distances from the centre's entry at the head.
 inline std::string glsl_sum_decl(std::uint32_t i, std::uint32_t vec, std::uint32_t centre) {
+    const bool centred = centre != UINT32_MAX;
     return std::format(R"GLSL(float field_sum_{0}(int n) {{
     int head = field_vec_base, base = head * n;
     float acc = 0.0;
@@ -114,13 +117,15 @@ inline std::string glsl_sum_decl(std::uint32_t i, std::uint32_t vec, std::uint32
     }}
     return acc;
 }}
-)GLSL", i, vec, centre ? std::format(" - field_vec_{}[head]", centre) : std::string(), centre ? "x * x" : "x");
+)GLSL", i, vec, centred ? std::format(" - field_vec_{}[head]", centre) : std::string(), centred ? "x * x" : "x");
 }
 
 // The markers the declarations are inserted at: a named vector's buffer right after the first, a kernel's or a
 // Sum's function right before the second -- so one met in a later program than its vectors still follows them.
 inline constexpr std::string_view glsl_vec_marker = "// field_vec_i: one named vector each, declared as its name is first read\n";
 inline constexpr std::string_view glsl_fn_marker = "\n// FieldInputs: time as the first parameter, then the instance.";
+
+}  // namespace detail
 
 
 // The helpers every emitted program calls, and the input record. Binding
@@ -298,7 +303,6 @@ struct GlslBases {
     std::vector<std::uint32_t> vecs;   // a program's vector index -> the module's
     std::vector<std::uint32_t> kernels;   // a program's kernel index -> the module's
     std::vector<std::uint32_t> sums;   // a program's Sum -> the module's
-    std::vector<std::string> vec_values;   // a program's vector index -> an expression it is read as; empty: the buffer
 };
 
 // How many Sums of a lowered program stand before op `begin`: where a range of it starts in `GlslBases::sums`.
@@ -348,8 +352,7 @@ inline Result<GlslBases> append_data(GlslModule& m, const PodField<double>& data
                     if (marker == std::string::npos)
                         return std::unexpected(Error(ErrorCode::InvalidArgument,
                             "emit: the module's prelude has no place to declare a Sum; it was not made by glsl_prelude"));
-                    m.code.insert(marker + 1, glsl_sum_decl(static_cast<std::uint32_t>(m.sums.size()) - 1, mine.first,
-                                                            mine.second == UINT32_MAX ? 0 : mine.second));
+                    m.code.insert(marker + 1, glsl_sum_decl(static_cast<std::uint32_t>(m.sums.size()) - 1, mine.first, mine.second));
                 }
             }
             out.sums.push_back(static_cast<std::uint32_t>(at - m.sums.begin()));
@@ -509,7 +512,6 @@ inline std::string emit_scalar_into(GlslScope& sc, const PodOp<double>* ops, std
                         : std::format("field_matvec_{}({}, {}, {})", b.vecs[n.vec], b.weights + n.table, n.extent, n.k);
                 break;
             case Op::At:
-                if (!b.vec_values.empty() && !b.vec_values[n.vec].empty()) { e = b.vec_values[n.vec]; break; }
                 e = n.k ? std::format("field_vec_{}[(field_vec_base + field_id) / {}]", b.vecs[n.vec], n.extent)
                         : std::format("field_vec_{}[field_vec_base + field_id]", b.vecs[n.vec]);
                 break;
@@ -638,30 +640,6 @@ inline Result<void> emit_scalar(GlslModule& m, const Field<double>& f, const std
     GlslScope sc;
     const auto r = emit_scalar_into(sc, pod->ops.data(), static_cast<std::uint32_t>(pod->ops.size()), *b, {});
     m.code += std::format("float {}(FieldIn in_) {{\n{}    return {};\n}}\n", name, sc.body, r);
-    return {};
-}
-
-// `float <name>(FieldIn in_, float a, float b, ...)` for a scalar field whose named vectors are arguments: the
-// program's k-th vector is read as `values[k]` (an empty string leaves it to the buffer), the parameters named as
-// the non-empty entries in order. A caller that chains programs in one kernel hands the first's result to the
-// second as a value, and nothing goes through a buffer between them. The function's value equals `emit_scalar`'s.
-inline Result<void> emit_value(GlslModule& m, const Field<double>& f, const std::string& name, std::span<const std::string> values) {
-    auto pod = lower(f);
-    if (!pod) return std::unexpected(std::move(pod.error()));
-    const auto b = detail::append_data(m, *pod);
-    if (!b) return std::unexpected(b.error());
-    if (values.size() != pod->vecs.size())
-        return std::unexpected(Error(ErrorCode::InvalidArgument,
-            std::format("emit_value: {} reads {} vectors, {} values were given", name, pod->vecs.size(), values.size())));
-    detail::GlslBases bases = *b;
-    bases.vec_values.assign(values.begin(), values.end());
-    std::string params, args;
-    std::size_t k = 0;
-    for (const auto& v : values)
-        if (!v.empty()) { params += std::format(", float a{}", k); ++k; }
-    GlslScope sc;
-    const auto r = emit_scalar_into(sc, pod->ops.data(), static_cast<std::uint32_t>(pod->ops.size()), bases, {});
-    m.code += std::format("float {}(FieldIn in_{}) {{\n{}    return {};\n}}\n", name, params, sc.body, r);
     return {};
 }
 

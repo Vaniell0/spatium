@@ -558,7 +558,8 @@ T interpret(const PodOp<T>* ops, std::uint32_t count, const std::uint8_t* tables
                 if (!v || size < n.extent) { s[i] = T(std::numeric_limits<double>::quiet_NaN()); break; }
                 T acc{};
                 if (n.k == kMatVecRow) {   // the row is the instance's, and the matrix is stored transposed
-                    const std::size_t row = n.rows && in.id < n.rows ? in.id : 0;
+                    const std::size_t row = in.id;
+                    if (row >= n.rows) { s[i] = T(std::numeric_limits<double>::quiet_NaN()); break; }   // past the rows, as At past its vector
                     for (std::uint32_t j = 0; j < n.extent; ++j)
                         acc = acc + weights[std::size_t(n.table) + std::size_t(j) * n.rows + row] * v[j];
                 } else {

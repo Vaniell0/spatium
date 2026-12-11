@@ -1702,7 +1702,8 @@ private:
                     T acc{};
                     const auto& w = *n.weights;
                     if (n.k == kMatVecRow) {   // the row is the instance's, and the matrix is stored transposed
-                        const std::size_t rows = w.size() / n.n_in, row = in.id < rows ? in.id : rows - 1;
+                        const std::size_t rows = w.size() / n.n_in, row = in.id;
+                        if (row >= rows) { s[i] = unbound(); break; }   // past the rows, as At past its vector
                         for (std::uint32_t j = 0; j < n.n_in; ++j) acc = acc + w[std::size_t(j) * rows + row] * v[j];
                     } else {
                         for (std::uint32_t j = 0; j < n.n_in; ++j) acc = acc + w[std::size_t(n.k) * n.n_in + j] * v[j];

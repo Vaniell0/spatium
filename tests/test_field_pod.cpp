@@ -239,8 +239,7 @@ TEST_CASE("A kernel op computes what its caller defines, on the host, lowered, a
     auto def = std::make_shared<bd::KernelDef>();
     def->name = "dot";
     def->vecs = {"a", "b"};
-    auto dot = [](const auto& x) {
-        using T = std::remove_cvref_t<decltype(**x.vecs)>;
+    auto dot = []<class T>(const bd::KernelArgs<T>& x) {
         if (x.sizes[0] < (x.row + 1) * x.n || x.sizes[1] < (x.row + 1) * x.n) return T(std::numeric_limits<double>::quiet_NaN());
         T s{};
         for (std::uint32_t j = 0; j < x.n; ++j) s = s + x.vecs[0][x.row * x.n + j] * x.vecs[1][x.row * x.n + j];
@@ -302,6 +301,38 @@ TEST_CASE("Each component of a point field calls the reduction of its own vector
     const auto body = m.code.substr(m.code.find("vec3 w(FieldIn in_)"));
     CHECK(body.find("field_sum_0(") != std::string::npos);
     CHECK(body.find("field_sum_1(") != std::string::npos);
+}
+
+// An instance past a layer's rows has no row to read: NaN in both interpreters, as At and Pick read past their vectors.
+TEST_CASE("A layer read past its rows is NaN in the field and in its lowered form", "[field][pod]") {
+    using F = bd::ScalarField<double>;
+    const auto w = std::make_shared<const std::vector<double>>(std::vector<double>{1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+    const F layer = *F::matvec_rows("x", 2, w);   // three rows of two
+    const auto pod = bd::lower(layer);
+    REQUIRE(pod.has_value());
+    const std::vector<double> x{0.5, -1.0};
+    const bd::NamedVec<double> named[] = {{"x", x.data(), x.size()}};
+    bd::FieldInputs<double> in;
+    in.named = named;
+    in.named_count = 1;
+    in.id = 2;
+    CHECK(layer(in) == 5.0 * 0.5 - 6.0);
+    CHECK(bd::interpret(*pod, in) == layer(in));
+    in.id = 3;
+    CHECK(std::isnan(layer(in)));
+    CHECK(std::isnan(bd::interpret(*pod, in)));
+}
+
+// A centred Sum whose centre is the module's first vector: index 0 is a vector like any other, not "no centre".
+TEST_CASE("A Sum centred on the module's first vector is emitted centred", "[field][pod][glsl]") {
+    using F = bd::ScalarField<double>;
+    auto m = bd::glsl_vulkan_module();
+    REQUIRE(bd::emit_scalar(m, F::at("c"), "first").has_value());
+    REQUIRE(bd::emit_scalar(m, F::sum("x", 3, "c"), "spread").has_value());
+    REQUIRE(m.vecs.size() == 2);
+    CHECK(m.vecs[0] == "c");
+    CHECK(m.code.find("float x = field_vec_1[base + j] - field_vec_0[head];") != std::string::npos);
+    CHECK(m.code.find("acc += x * x;") != std::string::npos);
 }
 
 // A WebGL2 fragment has no instance and no named vector to read, so a field that reads one is refused by name,

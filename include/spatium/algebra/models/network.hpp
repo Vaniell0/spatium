@@ -8,6 +8,8 @@
 #  include <cstddef>
 #  include <cstdint>
 #  include <random>
+#  include <utility>
+#  include <vector>
 #endif
 
 SPATIUM_EXPORT namespace spatium::inline algebra {
@@ -98,6 +100,79 @@ template <std::size_t F, std::size_t H, Scalar T = double> class TanhNet {
     }
 
     Weights w_{};
+};
+
+// ── A net of several dense layers, each after a layer norm ───────
+//
+// Widths w_0 .. w_L, sized at run time; layer l takes w_l numbers to w_{l+1}:
+//   z = (x - mean x) / sqrt(var x + eps) * gain + shift,   y = W z + bias,
+// the mean and the variance over the layer's own input, ReLU after every layer but the last. Each
+// step is written in the order io/field_layers.hpp's programs compute it, so the field route is held
+// to this one to the bit.
+
+template <Scalar T = double> class LayerNet {
+  public:
+    struct Layer {
+        std::size_t n_in = 0, n_out = 0;
+        std::vector<T> gain, shift;   // n_in each
+        std::vector<T> w;             // n_out x n_in, row-major
+        std::vector<T> bias;          // n_out
+    };
+    static constexpr double eps = 1e-5;
+
+    LayerNet() = default;
+    explicit LayerNet(std::vector<Layer> layers) : layers_(std::move(layers)) {}
+
+    // Weights of scale 1 / sqrt(n_in), gains near one and shifts near zero, so the norm's parameters
+    // are not the identity a wrong route could hide behind.
+    static LayerNet random(const std::vector<std::size_t>& widths, std::uint64_t seed) {
+        std::mt19937_64 rng(seed);
+        std::normal_distribution<double> n(0, 1);
+        std::vector<Layer> layers;
+        for (std::size_t l = 0; l + 1 < widths.size(); ++l) {
+            Layer L{widths[l], widths[l + 1], {}, {}, {}, {}};
+            for (std::size_t j = 0; j < L.n_in; ++j) {
+                L.gain.push_back(T(1 + 0.1 * n(rng)));
+                L.shift.push_back(T(0.1 * n(rng)));
+            }
+            for (std::size_t j = 0; j < L.n_out * L.n_in; ++j)
+                L.w.push_back(T(n(rng) / std::sqrt(static_cast<double>(L.n_in))));
+            for (std::size_t j = 0; j < L.n_out; ++j) L.bias.push_back(T(0.1 * n(rng)));
+            layers.push_back(std::move(L));
+        }
+        return LayerNet(std::move(layers));
+    }
+
+    std::vector<T> value(std::vector<T> x) const {
+        using std::max;
+        using std::sqrt;
+        for (std::size_t l = 0; l < layers_.size(); ++l) {
+            const Layer& L = layers_[l];
+            const T inv = T(1.0 / static_cast<double>(L.n_in));
+            T s{};
+            for (std::size_t j = 0; j < L.n_in; ++j) s = s + x[j];
+            const T mean = s * inv;
+            T q{};
+            for (std::size_t j = 0; j < L.n_in; ++j) q = q + (x[j] - mean) * (x[j] - mean);
+            const T var = q * inv;
+            std::vector<T> z(L.n_in);
+            for (std::size_t j = 0; j < L.n_in; ++j) z[j] = (x[j] - mean) / sqrt(var + T(eps)) * L.gain[j] + L.shift[j];
+            std::vector<T> y(L.n_out);
+            for (std::size_t r = 0; r < L.n_out; ++r) {
+                T acc{};
+                for (std::size_t j = 0; j < L.n_in; ++j) acc = acc + L.w[r * L.n_in + j] * z[j];
+                y[r] = acc + L.bias[r];
+                if (l + 1 < layers_.size()) y[r] = max(y[r], T{0});
+            }
+            x = std::move(y);
+        }
+        return x;
+    }
+
+    const std::vector<Layer>& layers() const { return layers_; }
+
+  private:
+    std::vector<Layer> layers_;
 };
 
 } // namespace spatium::algebra

@@ -1,6 +1,9 @@
 // A kernel on the device held against the same computation on the host: the
 // compute library alone, no window. Where no GPU is found the cases are
 // skipped, not passed; SPATIUM_VK_ALLOW_CPU=1 runs them on a software device.
+#include <spatium/algebra/models/network.hpp>
+#include <spatium/io/field_glsl.hpp>
+#include <spatium/io/field_layers.hpp>
 #include <spatium/viewer/compute.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -8,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -109,4 +113,47 @@ TEST_CASE("The agreement check fails on a kernel that reads B transposed", "[com
     if (!ctx) SKIP("no Vulkan device (set SPATIUM_VK_ALLOW_CPU=1 for a software one)");
     // Square, so the wrong index stays in bounds and only the values are wrong.
     CHECK(worst_ratio(*ctx, "col * p.k + t", 24, 24, 24) > 1.0);
+}
+
+// A layer net's programs (io/field_layers.hpp) as GLSL on the device, one kernel a program, each reading the vectors
+// the ones before it wrote: the third route beside the field and its lowered form (test_field_layers.cpp).
+TEST_CASE("A layer net's programs on the device compute what the net computes, within float rounding",
+          "[compute][field][layers]") {
+    auto ctx = device();
+    if (!ctx) SKIP("no Vulkan device (set SPATIUM_VK_ALLOW_CPU=1 for a software one)");
+    namespace bd = spatium::io::build;
+    const auto net = spatium::LayerNet<>::random({5, 7, 6, 3}, 11);
+    const auto stages = bd::layer_stages(net);
+    auto m = bd::glsl_vulkan_module(0, 1, 2, 3, 4);
+    for (const auto& st : stages) REQUIRE(bd::emit_scalar(m, st.field, "layer_" + st.out).has_value());
+    const int nb = static_cast<int>(m.vecs.size());
+    std::mt19937_64 rng(5);
+    std::normal_distribution<double> d(0.3, 1.5);
+    std::vector<double> x(5);
+    for (auto& v : x) v = d(rng);
+
+    std::map<std::string, vc::Buffer> bufs;   // every vector the programs read or write, by name
+    bufs.emplace("x", vc::Buffer::from<float>(*ctx, std::vector<float>(x.begin(), x.end())));
+    for (const auto& st : stages) bufs.emplace(st.out, vc::Buffer(*ctx, st.count * sizeof(float)));
+    vc::Buffer empty(*ctx, 16), weights = vc::Buffer::from<float>(*ctx, m.weights);
+    for (const auto& st : stages) {
+        const std::string src = "#version 450\nlayout(local_size_x = 64) in;\n" + m.code +
+            "layout(std430, binding = " + std::to_string(4 + nb) + ") writeonly buffer Out_ { float out_[]; };\n"
+            "void main() {\n    uint i = gl_GlobalInvocationID.x;\n    if (i >= " + std::to_string(st.count) + "u) return;\n"
+            "    field_vec_base = 0; field_id = int(i);\n"
+            "    FieldIn in_; in_.u = 0.0; in_.v = 0.0; in_.id = i; in_.origin = vec3(0.0); in_.p = vec3(0.0); in_.x = vec4(0.0);\n"
+            "    out_[i] = layer_" + st.out + "(in_);\n}\n";
+        vc::Kernel k(*ctx, src.c_str(), st.out.c_str(), static_cast<std::uint32_t>(4 + nb + 1), 0);
+        std::vector<vc::Buffer*> bound{&empty, &empty, &empty, &weights};
+        for (const auto& name : m.vecs) bound.push_back(&bufs.at(name));
+        bound.push_back(&bufs.at(st.out));
+        k.bind(bound);
+        ctx->run([&](VkCommandBuffer cmd) { k.dispatch(cmd, nullptr, (st.count + 63) / 64, 1, 1); });
+    }
+    const auto want = net.value(x);
+    const auto* got = static_cast<const float*>(bufs.at("h3").data());
+    double worst = 0;
+    for (std::size_t i = 0; i < want.size(); ++i) worst = std::max(worst, std::abs(double(got[i]) - want[i]) / (1 + std::abs(want[i])));
+    INFO("device: " << ctx->device_name() << ", worst relative error " << worst);
+    CHECK(worst < 1e-4);
 }
