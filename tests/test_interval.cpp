@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <spatium/core/interval.hpp>
 #include <spatium/core/precision.hpp>
+#include <spatium/core/epsilon.hpp>
+#include <spatium/algebra/dual.hpp>
 #include <spatium/algebra/polynomial.hpp>
 #include <spatium/algebra/roots.hpp>
 
@@ -79,6 +81,36 @@ TEST_CASE("fifty digits hold too, against a hundred and twenty, near a sine's ze
         check(text, [](const auto& t) { return formula(t); });
     }
     CHECK(held == cases);
+}
+
+TEST_CASE("tanh holds the value, saturates inside one, and an interval reads as its middle", "[interval]") {
+    using std::tanh;
+    // doubles against sixty digits, from the middle out to where tanh is one to the last bit
+    int held = 0, cases = 0;
+    for (const char* x : {"0", "1e-300", "0.000001", "-0.25", "0.5", "1", "-2.5", "7", "19.06", "-20", "40", "-710", "1e300"}) {
+        const I v = tanh(I(x));
+        ++cases;
+        held += holds(v, tanh(R(x)));
+        CHECK(-1.0 <= v.lo);
+        CHECK(v.hi <= 1.0);
+    }
+    CHECK(held == cases);
+    // fifty digits against a hundred and twenty
+    using I50 = Interval<Real<50>>;
+    using R120 = Real<120>;
+    for (const char* x : {"0.000001", "-0.25", "3", "-40"}) {
+        const I50 v = tanh(I50(x));
+        const R120 t = tanh(R120(x));
+        CHECK((R120(v.lo) <= t && t <= R120(v.hi)));
+    }
+    // a wide interval is the ends' values, a monotone function's whole range
+    const I w = tanh(I(-1.0, 2.0));
+    CHECK(w.lo < std::tanh(-1.0));
+    CHECK(w.hi > std::tanh(2.0));
+    CHECK(w.width() < 1e-14 + std::tanh(2.0) - std::tanh(-1.0));
+    // what a decision reads of an interval
+    CHECK(primal_double(I(1.0, 3.0)) == 2.0);
+    CHECK(primal_double(Dual<I>::variable(I(-1.0, 1.0))) == 0.0);
 }
 
 TEST_CASE("a decimal enters as written: exact when the double is it, else between its neighbours", "[interval]") {

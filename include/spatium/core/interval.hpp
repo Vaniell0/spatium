@@ -371,6 +371,15 @@ template<Scalar T> Interval<T> atan(const Interval<T>& x) {
     return {fdown(T(atan(x.lo)), T(1), 2), fup(T(atan(x.hi)), T(1), 2)};
 }
 
+// tanh rises everywhere too, inside (-1, 1). glibc's bound for it is two units, not under one as for exp, so its ends
+// move three; a net's layer over intervals reads it (a body run over Interval<double>).
+template<Scalar T> Interval<T> tanh(const Interval<T>& x) {
+    using std::tanh;
+    using namespace interval_detail;
+    const T l = fdown(T(tanh(x.lo)), T(1), 3), h = fup(T(tanh(x.hi)), T(1), 3);
+    return {l < T(-1) ? T(-1) : l, T(1) < h ? T(1) : h};
+}
+
 namespace interval_detail {
 // Whether some phase + 2 pi k may lie on [lo, hi], k an integer: decided by where the ends fall in
 // periods, with a margin for the rounding of that division, so that "may" is never "no" wrongly.

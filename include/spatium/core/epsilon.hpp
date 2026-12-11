@@ -53,6 +53,7 @@ template<class T>
 constexpr double primal_double(const T& x) {
     if constexpr (requires { x.value; x.deriv; }) return primal_double(x.value);
     else if constexpr (requires { x.limit_value(); }) return primal_double(x.limit_value());   // a Series: what it tends to
+    else if constexpr (requires { x.lo; x.hi; }) return 0.5 * (primal_double(x.lo) + primal_double(x.hi));   // an interval: its middle
     else return static_cast<double>(x);
 }
 

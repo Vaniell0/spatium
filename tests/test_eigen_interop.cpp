@@ -103,4 +103,42 @@ TEST_CASE("Non-square matrix round-trip", "[eigen]") {
             CHECK(m2(r, c) == m(r, c));
 }
 
+// An Eigen matrix of intervals (the traits in algebra/eigen_interop.hpp) against the library's own Matrix of them: two routes
+// to one product. Entries are dyadic, so the exact product is a double each route must hold; with 0.1, which no double is,
+// the routes must still meet and stay narrow.
+TEST_CASE("an Eigen matrix of intervals multiplies as the library's Matrix of them does", "[eigen][interval]") {
+    using I = Interval<double>;
+    Matrix<I, 3, 4> A;
+    Matrix<I, 4, 2> B;
+    Matrix<double, 3, 4> a;
+    Matrix<double, 4, 2> b;
+    for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 4; ++c) a(r, c) = double(int(r * 7 + c * 3) % 11 - 5) / 8.0, A(r, c) = I(a(r, c));
+    for (std::size_t r = 0; r < 4; ++r)
+        for (std::size_t c = 0; c < 2; ++c) b(r, c) = double(int(r * 5 + c) % 9 - 4) / 4.0, B(r, c) = I(b(r, c));
+    static_assert(!Eigen::NumTraits<I>::IsComplex && !Eigen::NumTraits<I>::IsInteger);
+    CHECK(Eigen::NumTraits<I>::epsilon().lo == std::numeric_limits<double>::epsilon());
+    const Matrix<I, 3, 2> ours = A * B;
+    const Eigen::Matrix<I, 3, 2> theirs = to_eigen(A) * to_eigen(B);
+    const Matrix<double, 3, 2> exact = a * b;   // dyadic: every product and sum is a double
+    for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 2; ++c) {
+            const I x = ours(r, c), y = theirs(int(r), int(c));
+            CHECK((x.lo <= exact(r, c) && exact(r, c) <= x.hi));
+            CHECK((y.lo <= exact(r, c) && exact(r, c) <= y.hi));
+        }
+    // a tenth, written: neither route has it as a double; both hold it, meet, and stay a few units wide
+    Matrix<I, 3, 4> T;
+    for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 4; ++c) T(r, c) = I("0.1");
+    const Matrix<I, 3, 2> t1 = T * B;
+    const Eigen::Matrix<I, 3, 2> t2 = to_eigen(T) * to_eigen(B);
+    for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 2; ++c) {
+            const I x = t1(r, c), y = t2(int(r), int(c));
+            CHECK((x.lo <= y.hi && y.lo <= x.hi));
+            CHECK(y.width() < 1e-14);
+        }
+}
+
 #endif // SPATIUM_HAS_EIGEN
