@@ -25,6 +25,7 @@
 
 #include <spatium/_export_macro.hpp>
 #ifndef SPATIUM_BUILDING_MODULE
+#  include <spatium/algebra/dual.hpp>
 #  include <spatium/algebra/matrix.hpp>
 #  include <spatium/algebra/vector.hpp>
 #  include <spatium/core/concepts.hpp>
@@ -39,6 +40,7 @@
 #  include <limits>
 #  include <map>
 #  include <tuple>
+#  include <type_traits>
 #  include <vector>
 #endif
 
@@ -55,33 +57,6 @@ inline bool metric_op(io::build::Op o) {
             return true;
         default:
             return false;
-    }
-}
-
-// The POD interpreter's switch, on any scalar S: what makes a metric's
-// derivatives exact is running this with S = Dual<T>.
-template<typename S, Scalar T>
-void evaluate_as(const std::vector<io::build::PodOp<T>>& ops, const Vec<S, 4>& x, S* s) {
-    using io::build::Op;
-    const auto& f = ops;
-    const auto count = static_cast<std::uint32_t>(f.size());
-    for (std::uint32_t i = 0; i < count; ++i) {
-        const auto& n = f[i];
-        switch (static_cast<Op>(n.code)) {
-            case Op::Const: s[i] = S(n.value); break;
-            case Op::Add:   s[i] = s[n.a] + s[n.b]; break;
-            case Op::Sub:   s[i] = s[n.a] - s[n.b]; break;
-            case Op::Mul:   s[i] = s[n.a] * s[n.b]; break;
-            case Op::Div:   s[i] = s[n.a] / s[n.b]; break;
-            case Op::Min:   s[i] = s[n.a] < s[n.b] ? s[n.a] : s[n.b]; break;
-            case Op::Max:   s[i] = s[n.a] < s[n.b] ? s[n.b] : s[n.a]; break;
-            case Op::Sin:   { using std::sin; s[i] = sin(s[n.a]); break; }
-            case Op::Cos:   { using std::cos; s[i] = cos(s[n.a]); break; }
-            case Op::Sqrt:  { using std::sqrt; s[i] = sqrt(s[n.a]); break; }
-            case Op::Less:  s[i] = s[n.a] < s[n.b] ? S(T{1}) : S(T{0}); break;
-            case Op::Coord: s[i] = x[n.k]; break;
-            default:        s[i] = S(T{0}); break;   // refused by MetricField::make
-        }
     }
 }
 
@@ -107,20 +82,33 @@ public:
                                     kEntries[e].first, kEntries[e].second, i, io::build::op_name(op))));
             }
             m.g_[e] = std::move(*pod);
+            m.fields_[e] = g[e];
         }
         m.build_pool();
         return m;
     }
 
+    // The pool run by the plain-data interpreter (io/field_pod.hpp) in S: on Dual<T> it gives the metric's
+    // derivatives exactly, which is what geodesic.hpp's Christoffel symbols read.
     template<Scalar S>
     Matrix<S, 4, 4> operator()(const Vec<S, 4>& x) const {
+        static_assert(std::is_same_v<T, double>, "a metric's pool is held in double and run in any arithmetic");
         // Scratch on the stack for every metric in this file; a larger one
         // takes the heap.
         std::array<S, 256> local;
         std::vector<S> heap;
         S* s = local.data();
         if (pool_.size() > local.size()) { heap.resize(pool_.size()); s = heap.data(); }
-        detail::evaluate_as(pool_, x, s);
+        io::build::FieldInputs<S> in;
+        in.x = x;
+        const auto run = [&](const io::build::PodField<S>& p) {
+            io::build::interpret(p.ops.data(), static_cast<std::uint32_t>(p.ops.size()), p.tables.data(), p.points.data(), s, in);
+        };
+        // the arithmetics geodesic.hpp asks for are converted once, in make(); another, at the call
+        if constexpr (std::is_same_v<S, double>) run(as_double_);
+        else if constexpr (std::is_same_v<S, Dual<double>>) run(as_dual_);
+        else if constexpr (std::is_same_v<S, Dual<Dual<double>>>) run(as_dual2_);
+        else run(io::build::converted<S>(as_double_));
         Matrix<S, 4, 4> out{};
         for (std::size_t e = 0; e < 10; ++e) {
             const auto [i, j] = kEntries[e];
@@ -137,6 +125,8 @@ public:
     const std::vector<io::build::PodOp<T>>& pool() const { return pool_; }
     // Where entry e's value lands in the pool.
     std::uint32_t root(std::size_t e) const { return root_[e]; }
+    // The entries as they were written, for what differentiates them as fields (metric_glsl.hpp).
+    const std::array<io::build::Field<T>, 10>& fields() const { return fields_; }
 
 private:
     // The ten entries share most of their arithmetic -- Kerr's Sigma, sin
@@ -168,9 +158,18 @@ private:
             }
             root_[e] = at.back();
         }
+        if constexpr (std::is_same_v<T, double>) {
+            as_double_.ops = pool_;
+            as_dual_ = io::build::converted<Dual<double>>(as_double_);
+            as_dual2_ = io::build::converted<Dual<Dual<double>>>(as_double_);
+        }
     }
 
     std::array<io::build::PodField<T>, 10> g_{};
+    std::array<io::build::Field<T>, 10> fields_{};
+    io::build::PodField<double> as_double_;
+    io::build::PodField<Dual<double>> as_dual_;
+    io::build::PodField<Dual<Dual<double>>> as_dual2_;
     std::vector<io::build::PodOp<T>> pool_;
     std::array<std::uint32_t, 10> root_{};
 };

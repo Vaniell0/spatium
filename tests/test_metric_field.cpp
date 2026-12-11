@@ -9,6 +9,7 @@
 
 #include <spatium/physics/relativity/geodesic.hpp>
 #include <spatium/physics/relativity/kerr.hpp>
+#include <spatium/io/field_derivative.hpp>
 #include <spatium/physics/relativity/metric_field.hpp>
 
 #include <cmath>
@@ -161,6 +162,35 @@ TEST_CASE("Kerr-Schild and Boyer-Lindquist agree on the equator", "[relativity][
         const double rho = std::sqrt(r * r + a * a);
         CHECK_THAT(ks(V4{0.0, rho, 0.0, 0.0})(0, 0), WithinAbs(bl(V4{0.0, r, std::numbers::pi / 2, 0.0})(0, 0), 1e-13));
     }
+}
+
+// The partials a device reads (metric_glsl.hpp) are the entries differentiated as fields, by the rules every field is
+// differentiated by; the host's are the same entries evaluated on dual numbers. Two routes that share no rule.
+TEST_CASE("A metric's entries differentiated as fields are what dual numbers give", "[relativity][metric_field]") {
+    for (const auto& m : {kerr_boyer_lindquist(1.0, 0.9), kerr_schild(1.0, 0.9)}) {
+        double worst = 0;
+        for (const V4 x : {V4{0.3, 4.0, 1.1, 0.4}, V4{-1.0, 7.5, 2.0, -2.5}, V4{2.0, 3.1, 0.6, 1.7}}) {
+            for (std::uint32_t k = 0; k < 4; ++k) {
+                Vec<Dual<double>, 4> xd;
+                for (std::size_t j = 0; j < 4; ++j) xd[j] = j == k ? Dual<double>::variable(x[j]) : Dual<double>::constant(x[j]);
+                const auto gd = m(xd);
+                for (std::size_t e = 0; e < 10; ++e) {
+                    const auto d = io::build::derivative_in_coord(m.fields()[e], k);
+                    REQUIRE(d.has_value());
+                    io::build::FieldInputs<double> in;
+                    in.x = x;
+                    const auto [i, j] = MetricField<double>::kEntries[e];
+                    const double want = gd(i, j).deriv;
+                    worst = std::max(worst, std::abs((*d)(in) - want) / (1 + std::abs(want)));
+                }
+            }
+        }
+        CHECK(worst < 1e-13);
+    }
+    // a coordinate the entry does not read has derivative zero, and the variable is the coordinate, not a symbol of its name
+    const auto bl = kerr_boyer_lindquist(1.0, 0.9);
+    CHECK(io::build::derivative_in_coord(bl.fields()[0], 3)->size() == 1);
+    CHECK(io::build::derivative(bl.fields()[0], "x")->size() == 1);
 }
 
 // ── One clock ────────────────────────────────────────────────────

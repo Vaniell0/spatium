@@ -67,9 +67,10 @@ inline Field<double> times(const Field<double>& a, const Field<double>& b) {
     return a * b;
 }
 
-} // namespace detail
-
-inline Result<Field<double>> derivative(const Field<double>& f, std::string_view x) {
+// The derivative in whatever `is_x` says the variable is: a symbol by its name, or a coordinate of a spacetime
+// point. `x` names it in a refusal.
+template<class IsX>
+Result<Field<double>> derivative_where(const Field<double>& f, IsX&& is_x, std::string_view x) {
     using F = Field<double>;
     const auto& ops = f.ops();
     // each op's derivative, none where it is zero because the op reads nothing that reads x
@@ -91,7 +92,8 @@ inline Result<Field<double>> derivative(const Field<double>& f, std::string_view
         switch (n.op) {
             case Op::Symbol:
             case Op::At:   // a named vector is an input like a symbol: d/dx x[c] = 1 at every instance
-                if (n.name == x) d[i] = F(1.0);
+            case Op::Coord:
+                if (is_x(n)) d[i] = F(1.0);
                 break;
             case Op::Add: d[i] = sum(da, db); break;
             case Op::Sub:
@@ -132,6 +134,18 @@ inline Result<Field<double>> derivative(const Field<double>& f, std::string_view
         }
     }
     return d.back() ? *d.back() : F(0.0);
+}
+
+} // namespace detail
+
+inline Result<Field<double>> derivative(const Field<double>& f, std::string_view x) {
+    return detail::derivative_where(f, [&](const FieldOp<double>& n) { return n.op != Op::Coord && n.name == x; }, x);
+}
+
+// The derivative in the k-th coordinate of a spacetime point (`Field::coord(k)`), as a metric's entries are differentiated.
+inline Result<Field<double>> derivative_in_coord(const Field<double>& f, std::uint32_t k) {
+    return detail::derivative_where(f, [&](const FieldOp<double>& n) { return n.op == Op::Coord && n.k == k; },
+                                    std::format("x^{}", k));
 }
 
 } // namespace spatium::io::build

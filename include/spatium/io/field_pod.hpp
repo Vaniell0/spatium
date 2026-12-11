@@ -437,6 +437,11 @@ inline PodField<float> narrowed(const PodField<double>& f) { return converted<fl
 
 namespace detail {
 
+// An arithmetic whose value is also a place in a table: what noise and a gather index by. A dual number is not one
+// -- its value is, its derivative is not -- and there they read no number, as an op an arithmetic lacks does.
+template<class T>
+concept indexes = requires(const T& x) { static_cast<std::size_t>(x); static_cast<int>(x); };
+
 // The ops past + - * / and order, for an arithmetic that has them.
 template<Scalar T>
 T inexact_step(const PodOp<T>& n, const T* s, const std::uint8_t* tables, const T* points, const T* weights,
@@ -463,16 +468,21 @@ T inexact_step(const PodOp<T>& n, const T* s, const std::uint8_t* tables, const 
         case Op::Exp:  { using std::exp; return exp(s[n.a]); }
         case Op::Pow:  { using std::pow; return pow(s[n.a], s[n.b]); }
         case Op::Noise:
-            return algebra::PerlinNoise::sample(tables + std::size_t{n.table} * kNoiseTableBytes, s[n.a], s[n.b], s[n.c]);
+            if constexpr (!indexes<T>) return T(std::numeric_limits<double>::quiet_NaN());
+            else return algebra::PerlinNoise::sample(tables + std::size_t{n.table} * kNoiseTableBytes, s[n.a], s[n.b], s[n.c]);
         case Op::Id:   return static_cast<T>(in.id);
         case Op::Hash: return instance_unit<T>(in.id, n.k);
         case Op::Gather: {
             // Field::gather_at's rounding, over the flat buffer.
-            if (n.extent == 0) return T{0};
-            const T lo = s[n.a] < T{0} ? T{0} : s[n.a];
-            auto at = static_cast<std::size_t>(lo);
-            if (at >= n.extent) at = n.extent - 1;
-            return points[(std::size_t{n.table} + at) * 3 + n.k];
+            if constexpr (!indexes<T>) {
+                return T(std::numeric_limits<double>::quiet_NaN());
+            } else {
+                if (n.extent == 0) return T{0};
+                const T lo = s[n.a] < T{0} ? T{0} : s[n.a];
+                auto at = static_cast<std::size_t>(lo);
+                if (at >= n.extent) at = n.extent - 1;
+                return points[(std::size_t{n.table} + at) * 3 + n.k];
+            }
         }
         case Op::Net: {
             const T x[3] = {s[n.a], s[n.b], s[n.c]};
