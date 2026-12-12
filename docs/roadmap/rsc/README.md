@@ -23,7 +23,8 @@ The entries of this area, by date, and what they did not do: `python3 scripts/ge
 Moved here from `rsc/README.md` on 2026-11-19, word for word, when that page went back to describing RSC as a
 whole. What a project needs, the parts to build or take from elsewhere, the kinds of task, what a person keeps,
 the task format and the stake a change is scored by: the method of bringing RSC into a project such as GoodNet,
-design until a second project holds it.
+design until a second project holds it. Two adapters hold it since 2026-12 (SQLite and a filesystem's tools); the
+instruction they taught is `rsc/README.md`, "Attaching RSC to a project", and this section is its history.
 
 #### The parts
 
