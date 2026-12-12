@@ -110,6 +110,13 @@ constexpr int ALIGN = 9;       //   9..30: u or w along log(p, q) or log(p, r), 
 constexpr int LENGTHEN = 31;   //   31..33: u, w, or the way to q made 8 long in the space's own metric
 constexpr int MOVES = 34;
 
+// Tuples the search broke a recorded law on, kept as inputs of the matrix after the fixed breaker's: a space, one of
+// the sampler's tuples, and the moves (written by `rsc_laws break ... --emit`, shortest per space and law).
+struct Found { const char* space; int start; std::vector<int> moves; };
+const std::vector<Found> found = {
+#include "breaks.inc"
+};
+
 // A space the search can break: the pool's terms evaluated on one tuple, a sampler's tuple moved by a sequence of moves.
 struct Breakable : rsc::laws::Space<Sig> {
     virtual int starts() const = 0;   // the sampler's tuples, before the breaker's
@@ -142,6 +149,14 @@ struct Impl final : Breakable {
             pts.push_back(P3);
             tans.push_back(V2);
         }
+        for (const auto& f : found)
+            if (name == f.space) {
+                std::array<PT, 3> P3 = pts[std::size_t(f.start)];
+                std::array<VT, 2> V2 = tans[std::size_t(f.start)];
+                for (int m : f.moves) move(P3, V2, m);
+                pts.push_back(P3);
+                tans.push_back(V2);
+            }
     }
 
     // One move of the breaker (MOVES above); a move the space cannot make leaves the tuple as it was.
@@ -241,10 +256,11 @@ struct Impl final : Breakable {
     }
 
     void evaluate(const Term& t, std::vector<Val>& out, Rows& rows) const {
-        out.assign(K, Val{});
-        rows.at.assign(K, {});
+        const int n = int(pts.size());
+        out.assign(std::size_t(n), Val{});
+        rows.at.assign(std::size_t(n), {});
         rows.count = 0;
-        for (int x = 0; x < K; ++x) {
+        for (int x = 0; x < n; ++x) {
             out[x] = apply(t, [&](int a) -> const Val& { return arg(a, x); }, pts[x], tans[x]);
             if (coords(out[x], rows.at[x])) ++rows.count;
         }
@@ -799,22 +815,35 @@ struct Hunt {
         const auto at = space->probe(*pool, start, moves);
         double w = 0;
         int which = -1;
-        for (std::size_t i = 0; i < laws.size(); ++i) {
-            const auto &a = at[std::size_t(laws[i].lhs)], &b = at[std::size_t(laws[i].rhs)];
-            if (a.empty() || b.empty() || a.size() != b.size()) continue;
-            double r = 0;
-            if (laws[i].eq)
-                for (std::size_t m = 0; m < a.size(); ++m) r = std::max(r, std::abs(a[m] - b[m]) / (tol * (1 + std::abs(a[m]))));
-            else r = std::max(0.0, (a[0] - b[0]) / (tol * (1 + std::abs(b[0]))));
-            if (r > w) w = r, which = int(i);
-        }
+        for (std::size_t i = 0; i < laws.size(); ++i)
+            if (const double r = ratio(at, laws[i]); r > w) w = r, which = int(i);
         return {w, which};
+    }
+    // the moves of a break with each one dropped that the law still breaks without (not counted as evaluations)
+    std::vector<int> shrunk(int start, std::vector<int> moves, int which) {
+        for (std::size_t i = 0; i < moves.size();) {
+            auto fewer = moves;
+            fewer.erase(fewer.begin() + long(i));
+            const auto at = space->probe(*pool, start, fewer);
+            if (ratio(at, laws[std::size_t(which)]) > 1) moves = std::move(fewer);
+            else ++i;
+        }
+        return moves;
+    }
+    double ratio(const std::vector<std::vector<double>>& at, const Law& L) const {
+        const auto &a = at[std::size_t(L.lhs)], &b = at[std::size_t(L.rhs)];
+        if (a.empty() || b.empty() || a.size() != b.size()) return 0;
+        double r = 0;
+        if (L.eq)
+            for (std::size_t m = 0; m < a.size(); ++m) r = std::max(r, std::abs(a[m] - b[m]) / (tol * (1 + std::abs(a[m]))));
+        else r = std::max(0.0, (a[0] - b[0]) / (tol * (1 + std::abs(b[0]))));
+        return r;
     }
     double value(int start, const std::vector<int>& moves) {
         const auto key = std::make_pair(start, moves);
         if (const auto it = seen.find(key); it != seen.end()) return it->second;
         const auto [w, which] = worst(start, moves);
-        if (w > 1) breaks.push_back({start, moves, laws[std::size_t(which)].text, w});
+        if (w > 1) breaks.push_back({start, shrunk(start, moves, which), laws[std::size_t(which)].text, w});
         return seen[key] = std::tanh(std::log10(std::max(w, 1e-12)) / 3);
     }
 };
@@ -857,7 +886,7 @@ struct Uniform {
 // tuples evaluated. arm "search" (the tree search, from budget / 45 of the sampler's tuples), "random" (a random start
 // and a random sequence of moves each), or "fixed" (the fixed breaker's own tuples, what `hold` sees). Prints each
 // break and a JSON line of the totals; fails when a law broke.
-int hunt(const std::string& record, const std::string& name, int budget, const std::string& arm, int depth) {
+int hunt(const std::string& record, const std::string& name, int budget, const std::string& arm, int depth, bool emit) {
     World w;
     w.tol = TOL;
     all_spaces(w);
@@ -909,6 +938,11 @@ int hunt(const std::string& record, const std::string& name, int budget, const s
         std::printf("break %s start %d moves", name.c_str(), b.start);
         for (int m : b.moves) std::printf(" %d", m);
         std::printf(" ratio %.3g: %s\n", b.ratio, b.law.c_str());
+        if (emit) {   // a line of breaks.inc
+            std::printf("inc {\"%s\", %d, {", name.c_str(), b.start);
+            for (std::size_t i = 0; i < b.moves.size(); ++i) std::printf("%s%d", i ? ", " : "", b.moves[i]);
+            std::printf("}},   // %s\n", b.law.c_str());
+        }
     }
     std::printf("{\"space\": \"%s\", \"arm\": \"%s\", \"laws\": %zu, \"evaluations\": %zu, \"breaks\": %zu}\n", name.c_str(),
                 arm.c_str(), h.laws.size(), h.evaluations, h.breaks.size());
@@ -925,7 +959,8 @@ int hunt(const std::string& record, const std::string& name, int budget, const s
 // rsc_laws hold laws.json [space...]   the recorded laws again, on those spaces (all if none); fails on any change
 // rsc_laws missing               the arithmetic each space's tangent lacks, a line each, no enumeration
 // rsc_laws held [max size]       what the spaces hold, cell by cell, as JSON: the capability, whatever the record keeps
-// rsc_laws break laws.json SPACE [budget] [search|random|fixed] [depth]   the breaker as a search over sequences of moves
+// rsc_laws break laws.json SPACE [budget] [search|random|fixed] [depth] [--emit]   the breaker as a search over
+//                                sequences of moves; --emit prints each break as a line of breaks.inc
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "check") return laws::check(std::vector<std::string>(argv + 2, argv + argc));
     if (argc > 2 && std::string(argv[1]) == "hold") return laws::check(std::vector<std::string>(argv + 3, argv + argc), argv[2]);
@@ -933,7 +968,7 @@ int main(int argc, char** argv) {
     try {
         if (argc > 3 && std::string(argv[1]) == "break")
             return laws::hunt(argv[2], argv[3], argc > 4 ? std::atoi(argv[4]) : 540, argc > 5 ? argv[5] : "search",
-                              argc > 6 ? std::atoi(argv[6]) : 4);
+                              argc > 6 ? std::atoi(argv[6]) : 4, argc > 7 && std::string(argv[7]) == "--emit");
         if (argc > 2 && std::string(argv[1]) == "discover") return laws::discover(argv[2], argc > 3 ? std::atoi(argv[3]) : 7);
         if (argc > 2 && std::string(argv[1]) == "write")
             return laws::write_record(laws::parse_file(std::filesystem::path(argv[2]) / "rsc/spatium/laws.json"), argv[2],

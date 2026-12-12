@@ -31,7 +31,7 @@ instruction they taught is `rsc/README.md`, "Attaching RSC to a project", and th
 | part | what it does | here | state |
 |---|---|---|---|
 | map | who calls whom, who owns what | `rsc/spatium/graph.json`, the call map | built |
-| laws | contracts read off behaviour: what holds, on which objects | `rsc/spatium/rsc_laws.cpp`, `laws.json` (637 laws, 25 spaces); each law it derives with its chain (`rsc_laws <size> <file>`) | built; consequence pruning to take from QuickSpec |
+| laws | contracts read off behaviour: what holds, on which objects | `rsc/spatium/rsc_laws.cpp`, `laws.json` (966 laws, 25 spaces; the search-found tuples of `breaks.inc` among the inputs); each law it derives with its chain (`rsc_laws <size> <file>`) | built; consequence pruning to take from QuickSpec |
 | trace invariants | what a stateful component always does across its calls: once per session, never after shutdown | a shim on the plugin table's calls | to build (Daikon's idea) |
 | breaker | moves inputs, or sequences of calls, to where a contract breaks, and shrinks what it finds to the smallest case | the tuples `rsc_laws.cpp` evaluates on | inputs built; sequences and shrinking to take (RapidCheck) |
 | siblings | implementations of one interface run on the same inputs or calls; the one that differs is the task | spaces by the laws; plugins of one table by a shared conformance suite | built for spaces; plugins to build |
