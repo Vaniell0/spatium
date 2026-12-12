@@ -161,6 +161,12 @@ public:
     }
 
     const rsc::Graph& core() const { return g_; }
+    // the C++ name of a type node (its "cpp"), empty where the graph gives none
+    string cpp_of(const string& id) const {
+        const auto it = node_.find(id);
+        const rsc::json::Value* c = it == node_.end() ? nullptr : it->second->get("cpp");
+        return c && c->is_string() ? c->string() : string();
+    }
     const rsc::Edge& edge(std::size_t i) const { return g_.edges()[i]; }
     const string& subject(std::size_t i) const { return edge(i).inputs[0]; }
     bool is_lift(std::size_t i) const { return edge(i).variant.starts_with("lift"); }
@@ -535,15 +541,18 @@ inline std::vector<std::pair<std::size_t, std::size_t>> classify(const View& g, 
 // run in, so the same chain lifted to Real50 is another variant and a route seen twice is one -- in bits, log2 of
 // their number; and the gain, log2 of the reference's calls over the cheapest agreeing route's, never below 0, so a
 // slower route kept for precision costs nothing.
+// With `dropped`, the routes through any of those nodes are gone (an implementation the library would no longer
+// hold); a target left with no agreeing route is counted in `lost`: its operation would be gone.
 struct Entropy {
     double variety = 0, gain = 0;
-    std::size_t targets = 0, routes = 0;
+    std::size_t targets = 0, routes = 0, lost = 0;
     double total() const { return variety + gain; }
 };
 
-inline Entropy entropy(const View& g, const std::vector<Target>& targets) {
+inline Entropy entropy(const View& g, const std::vector<Target>& targets, const NodeSet& dropped = {}) {
     Entropy e;
     for (const auto& t : targets) {
+        bool had = false;
         std::set<std::pair<NodeSet, string>> distinct;
         std::size_t best = std::numeric_limits<std::size_t>::max();
         for (std::size_t j = 0; j < t.routes.size(); ++j) {
@@ -553,10 +562,16 @@ inline Entropy entropy(const View& g, const std::vector<Target>& targets) {
             const string& kind = o->second.first;
             if (kind != "reference" && kind != "agrees" && kind != "witness" && kind != "independent") continue;
             const auto& r = t.routes[j];
-            distinct.emplace(g.nodes_of(r), g.is_lift(r.back()) ? g.edge(r.back()).variant : string());
+            had = true;
+            const NodeSet nodes = g.nodes_of(r);
+            if (std::ranges::any_of(nodes, [&](const NodeKey& n) { return dropped.contains(n); })) continue;
+            distinct.emplace(nodes, g.is_lift(r.back()) ? g.edge(r.back()).variant : string());
             best = std::min(best, row->second.calls);
         }
-        if (distinct.empty()) continue;
+        if (distinct.empty()) {
+            e.lost += had;
+            continue;
+        }
         ++e.targets;
         e.routes += distinct.size();
         e.variety += std::log2(double(distinct.size()));

@@ -28,6 +28,7 @@ struct Length {
     std::size_t functions = 0, instructions = 0;
     std::map<std::string, std::size_t> per_file;   // instructions by source file
     std::map<std::string, std::size_t> opcodes;    // instructions by opcode
+    std::map<std::string, std::size_t> per_function;   // instructions by symbol
 };
 
 // The instructions coded by opcode under their own frequencies: N H, in bits.
@@ -108,6 +109,7 @@ inline void add_module(std::istream& in, std::string_view prefix, Length& out, s
         ++out.functions;
         out.instructions += b.count;
         out.per_file[path->second] += b.count;
+        out.per_function[b.symbol] = b.count;
         for (const auto& [op, n] : b.ops) out.opcodes[op] += n;
     }
 }
