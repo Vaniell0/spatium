@@ -120,6 +120,9 @@ if(SPATIUM_BUILD_TESTS)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/rsc/spatium/laws.json)
     add_test(NAME categorical_laws_hold COMMAND categorical_laws hold ${PROJECT_SOURCE_DIR}/rsc/spatium/categorical-laws.json)
     set_tests_properties(categorical_laws_hold PROPERTIES LABELS rsc)
+    # tasks.json and laws-report.md are what laws.json gives (and the triage, and the concepts of graph.json)
+    add_test(NAME rsc_laws_record_up_to_date COMMAND rsc_laws write ${PROJECT_SOURCE_DIR} --check)
+    set_tests_properties(rsc_laws_record_up_to_date PROPERTIES LABELS rsc)
 endif()
 
 # rsc_energy: the parts of the free energy a project is lowered along; for now L, read off a module's -O0 IR.

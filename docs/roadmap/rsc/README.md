@@ -30,7 +30,7 @@ design until a second project holds it.
 | part | what it does | here | state |
 |---|---|---|---|
 | map | who calls whom, who owns what | `rsc/spatium/graph.json`, the call map | built |
-| laws | contracts read off behaviour: what holds, on which objects | `rsc/spatium/rsc_laws.py`, `laws.json` (637 laws, 25 spaces); each law it derives with its chain (`rsc_laws <size> <file>`) | built; consequence pruning to take from QuickSpec |
+| laws | contracts read off behaviour: what holds, on which objects | `rsc/spatium/rsc_laws.cpp`, `laws.json` (637 laws, 25 spaces); each law it derives with its chain (`rsc_laws <size> <file>`) | built; consequence pruning to take from QuickSpec |
 | trace invariants | what a stateful component always does across its calls: once per session, never after shutdown | a shim on the plugin table's calls | to build (Daikon's idea) |
 | breaker | moves inputs, or sequences of calls, to where a contract breaks, and shrinks what it finds to the smallest case | the tuples `rsc_laws.cpp` evaluates on | inputs built; sequences and shrinking to take (RapidCheck) |
 | siblings | implementations of one interface run on the same inputs or calls; the one that differs is the task | spaces by the laws; plugins of one table by a shared conformance suite | built for spaces; plugins to build |
@@ -165,7 +165,7 @@ ordinary header of the library under the library's tests.
 | Mechanics assemblies, straightening, the error budget, IR passes | designed | this page |
 | Surrogates, IR rewriting, structure building | not attempted | the catalogue in the prototype's notes |
 | Browser solver | not started | gated on a WASM build |
-| Laws of the spaces found by enumeration, with no concept told | built, in CI | `rsc/spatium/rsc_laws.py`, `laws.json`; at size 7, 834 laws in 25 classes on the 25 spaces of the matrix; `Distanced` comes out exactly; `check` re-evaluates the snapshot a column per space |
+| Laws of the spaces found by enumeration, with no concept told | built, in CI | `rsc/spatium/rsc_laws.cpp`, `laws.json`; at size 7, 834 laws in 25 classes on the 25 spaces of the matrix; `Distanced` comes out exactly; `check` re-evaluates the snapshot a column per space |
 | A judge of whether a branch does a task and nothing gets worse | built | `rsc/spatium/rsc_judge.py`; a control branch accepted on every step, one that removed a test refused |
 | A proposer for a task, run headless and judged | built, one attempt | `rsc/spatium/rsc_propose.py`; the first task taken (a hyperbolic distance of a point from itself) fixed in 1913 s for $0.71 and accepted |
 

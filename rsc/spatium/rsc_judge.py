@@ -3,7 +3,7 @@
 
     python3 rsc/spatium/rsc_judge.py BRANCH --task N [--base main] [--out verdict.json]
 
-A task is an entry of rsc/spatium/tasks.json on the base: what rsc_laws.py found wrong -- a space
+A task is an entry of rsc/spatium/tasks.json on the base: what rsc_laws discover found wrong -- a space
 breaking laws its neighbours keep, or arithmetic a tangent lacks. Whoever proposes a fix, a person
 or an agent, hands in a branch; the judge decides on it, in this order, and stops at the first
 step that fails:
@@ -15,10 +15,10 @@ step that fails:
   builds      the test binary builds
   tests       every test case passes but the connectivity matrix's (which has its own job in CI)
   the task    against the base's snapshot of the laws, whatever the branch's own says:
-              for a law: rsc_laws.py check on the task's space reports the task's law as now
-              holding, and no law there stops holding; for an operation: rsc_laws.py missing no
+              for a law: rsc_laws hold on the task's space reports the task's law as now
+              holding, and no law there stops holding; for an operation: rsc_laws missing no
               longer lists it
-  no regress  rsc_laws.py check on every space whose headers the change touched reports no law
+  no regress  rsc_laws hold on every space whose headers the change touched reports no law
               that stops holding
   generated   the checks CI runs on what is generated from the tree: roadmap, file references,
               capabilities, consumers
@@ -100,7 +100,7 @@ def weaker(before_sources, after_sources):
 
 
 def law_changes(output):
-    """The lines of rsc_laws.py check: (space, law, what) for each change it lists."""
+    """The lines of rsc_laws hold: (space, law, what) for each change it lists."""
     out = []
     for line in output.splitlines():
         m = re.match(r"\s+(\S+): (.+) (held, now fails|failed, now holds|is now defined|is no longer defined)$", line)
@@ -166,7 +166,7 @@ def judge(branch, base, task):
 
     t = time.time()
     prepare(branch)
-    code, out, err = sh(["taskset", "-c", CPUS, "ninja", "-C", str(BUILD), "-j", JOBS, "spatium_tests", "docs_check"], TREE)
+    code, out, err = sh(["taskset", "-c", CPUS, "ninja", "-C", str(BUILD), "-j", JOBS, "spatium_tests", "docs_check", "rsc_laws"], TREE)
     if not step("builds", code == 0, (out + err)[-1500:] if code else "spatium_tests", t):
         return steps
 
@@ -177,10 +177,10 @@ def judge(branch, base, task):
         return steps
 
     # Both law checks compare with the base's snapshot: a branch that does a task also takes its gain
-    # with `rsc_laws.py discover`, and against its own snapshot the gain would be no change at all.
+    # with `rsc_laws discover`, and against its own snapshot the gain would be no change at all.
     snapshot = TREE / "rsc" / "spatium" / "laws.json"
     snapshot.write_text(git("show", f"{merge_base}:rsc/spatium/laws.json"))
-    laws = ["python3", "rsc/spatium/rsc_laws.py", "check"]
+    laws = [str(BUILD / "rsc" / "rsc_laws"), "hold", str(snapshot)]
     if task["kind"] == "breaks a law of its neighbours":
         t = time.time()
         code, out, err = sh(["taskset", "-c", CPUS, *laws, task["space"]], TREE)
@@ -190,15 +190,17 @@ def judge(branch, base, task):
 
     if task["kind"] == "missing operation":
         t = time.time()
-        code, out, err = sh(["python3", "rsc/spatium/rsc_laws.py", "missing"], TREE)
-        still = code == 0 and {"space": task["space"], "operation": task["claim"]} in json.loads(out or "[]")
+        code, out, err = sh([str(BUILD / "rsc" / "rsc_laws"), "missing"], TREE)
+        still = code == 0 and f"{task['space']}\t{task['claim']}" in out.splitlines()
         if not step("the task", code == 0 and not still,
                     f"{task['space']} still lacks {task['claim']}" if still else err[-400:] if code else
                     f"{task['space']} has {task['claim']}", t):
             return steps
 
     t = time.time()
-    code, out, err = sh(["taskset", "-c", CPUS, *laws, "--changed", merge_base], TREE)
+    code, out, err = sh([str(BUILD / "rsc" / "rsc_laws"), "changed", str(TREE), merge_base], TREE)
+    reached = out.split()
+    code, out, err = sh(["taskset", "-c", CPUS, *laws, *reached], TREE) if reached else (0, "no space's headers changed", "")
     lost = regressions(law_changes(out))
     if task["kind"] == "breaks a law of its neighbours":
         # the task's own space was judged above, where gains are the point

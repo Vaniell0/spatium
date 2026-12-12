@@ -23,14 +23,16 @@ WORK = pathlib.Path.home() / "tmp" / "propose"
 PROMPT = """You are working in a git work tree of the spatium library ({tree}), on the branch {branch},
 made from {base} for one task. Read CLAUDE.md at the root of this tree before you change anything.
 
-The task, found by rsc/spatium/rsc_laws.py (laws of the library's spaces found by enumeration):
+The task, found by rsc_laws (rsc/spatium/rsc_laws.cpp: laws of the library's spaces found by enumeration):
 
 {task}
 
 What it means: {meaning}
 
 Reproduce it first:
-    nix develop -c python3 rsc/spatium/rsc_laws.py {reproduce}
+    nix develop -c cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSPATIUM_BOOST=ON -DSPATIUM_BUILD_VIEWER=OFF -DSPATIUM_BUILD_EXAMPLES=OFF
+    nix develop -c taskset -c 4-11 ninja -C build -j4 rsc_laws
+    build/rsc/rsc_laws {reproduce}
 
 Then find the cause in the library, fix it there, and add a test under tests/ that fails before your
 fix and passes after it. Build and run the tests on the E-cores, one build at a time:
@@ -38,7 +40,7 @@ fix and passes after it. Build and run the tests on the E-cores, one build at a 
     nix develop -c taskset -c 4-11 ninja -C build -j4 spatium_tests
     taskset -c 4-11 build/tests/spatium_tests "[the tag of your test]"
 When the fix works, take its gain into the snapshot of the laws:
-    nix develop -c taskset -c 4-11 python3 rsc/spatium/rsc_laws.py discover
+    nix develop -c taskset -c 4-11 ninja -C build -j4 rsc_laws && taskset -c 4-11 build/rsc/rsc_laws discover .
 and write a roadmap entry under docs/roadmap/<area>/ in the form of the others there.
 
 A judge will decide on your branch, in this order: the tests are not weaker (every test case of the
@@ -93,7 +95,7 @@ def main():
         sys.exit(f"{tree} exists: a proposal for this task was made; remove it with `git worktree remove` first")
     git("worktree", "add", "-b", branch, str(tree), a.base)
 
-    reproduce = f"check {task['space']}" if task["kind"] == "breaks a law of its neighbours" else "missing"
+    reproduce = f"hold rsc/spatium/laws.json {task['space']}" if task["kind"] == "breaks a law of its neighbours" else "missing"
     prompt = PROMPT.format(tree=tree, branch=branch, base=a.base, slug=slug, task=json.dumps(task, indent=1),
                            meaning=MEANING.get(task["kind"], task["kind"]), reproduce=reproduce)
     cmd = ["claude", "-p", prompt, "--model", a.model, "--output-format", "json",
@@ -101,6 +103,7 @@ def main():
            "--allowedTools", "Read", "Edit", "Write", "Grep", "Glob",
            "Bash(nix develop:*)", "Bash(taskset:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git diff:*)",
            "Bash(git status:*)", "Bash(git log:*)", "Bash(python3:*)", "Bash(build/tests/spatium_tests:*)",
+           "Bash(build/rsc/rsc_laws:*)",
            "--disallowedTools", "Bash(git push:*)", "Bash(gh:*)", "Bash(git checkout:*)", "Bash(git switch:*)",
            "Bash(git worktree:*)", "Bash(git reset:*)", "Bash(git rebase:*)",
            "--settings", json.dumps({"disableAllHooks": True}),

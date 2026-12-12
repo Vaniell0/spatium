@@ -65,10 +65,10 @@ search is both the teacher of what is learned and its second check.
 
 | quarter | what it does | built | where |
 |---|---|---|---|
-| synthesise | finds a route that is missing, or cheaper than the reference | routes over the typed graph, run and certified; particular analytic solutions on an interval, in pieces where one expression does not reach the tolerance; the laws of the spaces, found by enumeration | `rsc/core/graph.hpp`, `rsc/spatium/find.hpp`, `rsc/spatium/rsc_laws.py`, `rsc/spatium/categorical_laws.hpp` (the laws of the distributions sized at run time in double, float and Interval); the synthesis of particular solutions in `include/spatium/answer/synthesis.hpp`, in the library because the site's page calls it |
+| synthesise | finds a route that is missing, or cheaper than the reference | routes over the typed graph, run and certified; particular analytic solutions on an interval, in pieces where one expression does not reach the tolerance; the laws of the spaces, found by enumeration | `rsc/core/graph.hpp`, `rsc/spatium/find.hpp`, `rsc/spatium/rsc_laws.cpp`, `rsc/spatium/categorical_laws.hpp` (the laws of the distributions sized at run time in double, float and Interval); the synthesis of particular solutions in `include/spatium/answer/synthesis.hpp`, in the library because the site's page calls it |
 | certify | says where and how strongly a route agrees with the reference | pairs of paths with the bound each path promises; certificates on a dense sample; numbers whose proved digits are counted by `Interval`; a judge that takes a change only on checks | `tests/symmetry/`, `include/spatium/core/interval.hpp`, `rsc/spatium/rsc_judge.py` |
 | lower | the same route in a cheaper form, checked by a pair against the form before | IR fields lowered to POD and GLSL, the interpreter against the lowered form | `include/spatium/io/field_glsl.hpp` |
-| learn | keeps a memory of searches that makes the next one cheaper | the tree search makes the targets (the distribution of its visits, the result of a game); a student is fitted to them and distilled down to the cheapest rung that still agrees with the search, its cost counted in bits; the derivations of the laws written out as training items | `rsc/core/tree_search.hpp`, `rsc/spatium/rsc_laws.py`; the models it fits are the library's |
+| learn | keeps a memory of searches that makes the next one cheaper | the tree search makes the targets (the distribution of its visits, the result of a game); a student is fitted to them and distilled down to the cheapest rung that still agrees with the search, its cost counted in bits; the derivations of the laws written out as training items | `rsc/core/tree_search.hpp`, `rsc/spatium/rsc_laws.cpp`; the models it fits are the library's |
 
 A search ends in one of four outcomes, the verbs of RSC; lowering is both a quarter of the loop and the outcome
 that puts a route into a cheaper form:
@@ -106,9 +106,10 @@ first fix it made alone, the hyperbolic distance of a point from itself, was tak
 
 On a project, the part of the loop that runs today is the loop of tasks over the laws:
 
-1. **Survey.** `rsc_laws.py discover` enumerates the laws and leaves them as data; it is dear and is run when
+1. **Survey.** `rsc_laws discover` enumerates the laws and leaves them as data; it is dear and is run when
    a branch is grown.
-2. **Regression.** `rsc_laws.py check` evaluates that data again on every change, a column per object.
+2. **Regression.** `rsc_laws hold` evaluates that data again on every change, a column per object, on the columns
+   `rsc_laws changed` says a change reached.
 3. **Task.** A finder writes a task: an object that breaks what its neighbours keep, a contract no test
    reaches, a meaning written twice.
 4. **Proposal.** `rsc_propose.py --task N` hands it to the fixer in a work tree of its own, with nothing it can

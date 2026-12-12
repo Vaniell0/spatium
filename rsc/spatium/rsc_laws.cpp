@@ -22,8 +22,11 @@
 // The enumeration and the merge, the laws and their pruning are rsc/core/law_engine.hpp; this file is what
 // spatium gives it: the sorts and operations above, the spaces of the matrix, the breaker, the terms of each size.
 //
-// What it prints is JSON, which rsc_laws.py reads: the spaces, the laws with the spaces each holds
-// on and is defined on, and the operations a space's types do not have.
+// What it finds is JSON: the spaces, the laws with the spaces each holds on and is defined on, and the operations a
+// space's types do not have. `discover` keeps it as the record, laws.json, with what reads it: laws-report.md (the
+// classes of spaces the laws draw, each against the library's concepts in graph.json) and tasks.json (a space that
+// breaks laws nearly all its neighbours keep, arithmetic a tangent lacks). The survey is dear and is run when a branch
+// is grown; `hold` is the regression, a column per space, and `changed` names the columns a revision's change reaches.
 //
 //   rsc_laws [max size] [derivations.jsonl]   the second writes each law the closure derived, with its chain
 #include "probes.hpp"
@@ -31,6 +34,11 @@
 #include "../core/law_engine.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <set>
+#include <filesystem>
 #include <bit>
 #include <cstdint>
 #include <functional>
@@ -471,8 +479,249 @@ int check(const std::vector<std::string>& only, const char* record = nullptr) {
     return record ? rsc::laws::hold(w, record, read) : rsc::laws::check(w, read);
 }
 
+// ── The record: laws.json and what reads it ─────────────────────────────────
+
+// The headers each space of the matrix lives in; their #include closure is what a change must touch for the space's
+// column to be asked again. tests/connectivity/probes.hpp and this file are in every column.
+const std::vector<std::pair<std::string, std::vector<std::string>>> space_headers = {
+    {"E1", {"spaces/euclidean.hpp"}}, {"E3", {"spaces/euclidean.hpp"}}, {"E4", {"spaces/euclidean.hpp"}},
+    {"S1", {"spaces/sphere.hpp"}}, {"S2", {"spaces/sphere.hpp"}}, {"S3", {"spaces/sphere.hpp"}}, {"S7", {"spaces/sphere.hpp"}},
+    {"H1", {"spaces/hyperbolic.hpp"}}, {"H2", {"spaces/hyperbolic.hpp"}}, {"H4", {"spaces/hyperbolic.hpp"}},
+    {"S2xE1", {"spaces/product.hpp", "spaces/sphere.hpp", "spaces/euclidean.hpp"}},
+    {"SPD2-logE", {"spaces/spd.hpp"}}, {"SPD2-affine", {"spaces/spd.hpp"}},
+    {"Torus-chart", {"spaces/parametric.hpp"}}, {"Torus-typed", {"spaces/parametric.hpp"}},
+    {"Sphere-implicit", {"spaces/implicit.hpp"}}, {"Sphere-implicit-typed", {"spaces/implicit.hpp"}},
+    {"S2-derived", {"spaces/metric_chart.hpp"}}, {"H2-derived", {"spaces/metric_chart.hpp"}},
+    {"Cylinder-ADL", {"core/access.hpp"}},
+    {"S2xH2", {"spaces/product.hpp", "spaces/sphere.hpp", "spaces/hyperbolic.hpp"}},
+    {"H2xE3", {"spaces/product.hpp", "spaces/hyperbolic.hpp", "spaces/euclidean.hpp"}},
+    {"S2xS2", {"spaces/product.hpp", "spaces/sphere.hpp"}},
+    {"SPD2-affinexS2", {"spaces/product.hpp", "spaces/spd.hpp", "spaces/sphere.hpp"}},
+    {"CylinderxE3", {"spaces/product.hpp", "spaces/euclidean.hpp"}},
+};
+// The matrix's spaces that are nodes of graph.json, where the library's concepts can be read.
+const std::vector<std::pair<std::string, std::string>> graph_types = {
+    {"E1", "Euclidean<1>"}, {"E3", "Euclidean<3>"}, {"E4", "Euclidean<4>"}, {"S1", "Sphere<1>"}, {"S2", "Sphere<2>"},
+    {"S3", "Sphere<3>"}, {"S7", "Sphere<7>"}, {"H1", "Hyperbolic<1>"}, {"H2", "Hyperbolic<2>"}, {"H4", "Hyperbolic<4>"},
+    {"SPD2-logE", "SPD<2>"}, {"SPD2-affine", "SPDAffineInvariant<2>"}, {"Sphere-implicit", "SphereLevelSet"},
+    {"Sphere-implicit-typed", "SphereLevelSetTyped"}, {"SPD2-affinexS2", "SPDAffxS2"},
+};
+// A space breaking a law is a task when the law holds on at least this share of where it is defined.
+constexpr double NEIGHBOURS = 0.8;
+
+std::string read_file(const std::filesystem::path& p) {
+    std::ifstream in(p);
+    if (!in) throw std::runtime_error("cannot read " + p.string());
+    std::stringstream t;
+    t << in.rdbuf();
+    return t.str();
+}
+
+rsc::json::Value parse_file(const std::filesystem::path& p) {
+    auto v = rsc::json::parse(read_file(p));
+    if (!v) throw std::runtime_error(p.string() + ": " + v.error());
+    return std::move(*v);
+}
+
+std::string check_command(const std::string& space) { return "rsc_laws hold rsc/spatium/laws.json " + space; }
+
+std::vector<rsc::laws::Task> tasks_of(const rsc::laws::Record& rec, const std::filesystem::path& root) {
+    std::vector<rsc::laws::Triaged> triaged;
+    const auto path = root / "rsc/spatium/laws-triaged.json";
+    if (std::filesystem::exists(path))
+        for (const auto& t : parse_file(path).array())
+            triaged.push_back({t.get("space")->string(), t.get("claim")->string(), t.get("reason")->string()});
+    return rsc::laws::tasks_of(rec, triaged, NEIGHBOURS, check_command, "rsc_laws discover .");
+}
+
+// laws-report.md: the classes of spaces the laws draw, each against the library's concepts, and the tasks.
+std::string report_md(const rsc::json::Value& data, const rsc::laws::Record& rec, const std::vector<rsc::laws::Task>& tasks,
+                      const std::filesystem::path& root) {
+    const auto& spaces = rec.spaces;
+    std::map<std::string, std::set<std::string>> sat;
+    for (const auto& e : parse_file(root / "rsc/spatium/graph.json").get("edges")->array())
+        if (e.get("kind")->string() == "satisfies") sat[e.get("from")->string()].insert(e.get("to")->string());
+    std::map<std::string, std::set<std::string>> concepts;
+    for (const auto& [s, t] : graph_types) concepts[s] = sat[t];
+    std::vector<std::string> mapped;
+    for (const auto& s : spaces)
+        if (concepts.contains(s)) mapped.push_back(s);
+    std::set<std::string> named;
+    for (const auto& [s, c] : concepts) named.insert(c.begin(), c.end());
+
+    // the laws grouped by the spaces they hold on, largest class first
+    const std::string every(spaces.size(), '1');
+    std::vector<std::pair<std::string, std::vector<const rsc::laws::Recorded*>>> classes;
+    for (const auto& L : rec.laws) {
+        const std::string key = L.hold == every ? "all" : L.hold;
+        auto it = std::find_if(classes.begin(), classes.end(), [&](const auto& c) { return c.first == key; });
+        if (it == classes.end()) classes.push_back({key, {&L}});
+        else it->second.push_back(&L);
+    }
+    const auto size = [&](const std::string& h) { return h == "all" ? spaces.size() : std::size_t(std::ranges::count(h, '1')); };
+    std::stable_sort(classes.begin(), classes.end(), [&](const auto& x, const auto& y) {
+        return std::make_tuple(-long(size(x.first)), -long(x.second.size()), x.first) <
+               std::make_tuple(-long(size(y.first)), -long(y.second.size()), y.first);
+    });
+    const auto join = [](const auto& xs) {
+        std::string s;
+        for (const auto& x : xs) s += (s.empty() ? "" : ", ") + x;
+        return s;
+    };
+    const auto num = [&](const char* k) { return std::to_string(int(data.get(k)->number())); };
+    std::string out = "# Laws of the spaces\n\nWritten by `rsc_laws discover`; checked by ctest (`rsc_laws_<space>`, `rsc_laws hold`). "
+                      "Terms up to size " + num("max_size") + " over log, exp, the metric and the distance, " + num("terms") +
+                      " kept and " + num("merged") + " merged, on " + std::to_string(spaces.size()) +
+                      " spaces of the connectivity matrix, " + num("tuples") + " inputs each.\n\n" +
+                      std::to_string(rec.laws.size()) + " laws in " + std::to_string(classes.size()) +
+                      " classes. A class is the set of spaces a law holds on; it is set against the library's concepts on the "
+                      "spaces that are nodes of graph.json (" + join(mapped) + ").\n\n"
+                      "| spaces | laws | the library's concept on those spaces | shortest law |\n|---|---|---|---|\n";
+    for (const auto& [hold, laws] : classes) {
+        std::vector<std::string> held;
+        for (std::size_t k = 0; k < spaces.size(); ++k)
+            if (hold == "all" || hold[k] == '1') held.push_back(spaces[k]);
+        std::set<std::string> on_mapped;
+        for (const auto& s : held)
+            if (concepts.contains(s)) on_mapped.insert(s);
+        std::vector<std::string> same;
+        if (hold != "all")
+            for (const auto& c : named) {
+                std::set<std::string> with;
+                for (const auto& s : mapped)
+                    if (concepts[s].contains(c)) with.insert(s);
+                if (with == on_mapped) same.push_back(c);
+            }
+        const auto first = *std::min_element(laws.begin(), laws.end(), [](const auto* x, const auto* y) {
+            return std::tie(x->size, x->lhs) < std::tie(y->size, y->lhs);
+        });
+        out += "| " + (hold == "all" ? std::string("every space") : join(held)) + " | " + std::to_string(laws.size()) + " | " +
+               (same.empty() ? std::string("--") : join(same)) + " | `" + first->lhs + " " + first->rel + " " + first->rhs + "` |\n";
+    }
+    std::size_t open = 0;
+    for (const auto& t : tasks) open += t.triaged.empty();
+    out += "\n## Tasks (" + std::to_string(open) + " open, " + std::to_string(tasks.size() - open) + " triaged)\n\n";
+    for (const auto& t : tasks)
+        if (t.triaged.empty())
+            out += "- " + t.space + ": " + t.kind + (t.kind == "missing operation" ? "" : " (" + std::to_string(t.laws) + " laws)") +
+                   ": `" + t.claim + "`\n";
+    if (open < tasks.size()) {
+        out += "\nTriaged, no defect:\n\n";
+        for (const auto& t : tasks)
+            if (!t.triaged.empty()) out += "- " + t.space + ": `" + t.claim + "` -- " + t.triaged + "\n";
+    }
+    return out;
+}
+
+// laws.json, tasks.json and laws-report.md under ROOT from the laws as JSON; with `check`, compared with what is there
+// instead, and a file that would change named and failed.
+int write_record(const rsc::json::Value& data, const std::filesystem::path& root, bool check) {
+    const auto dir = root / "rsc/spatium";
+    const std::string laws_text = rsc::json::dump(data, 1) + "\n";
+    {   // read back through the same reader the regression uses
+        std::ofstream tmp(dir / ".laws.json.tmp");
+        tmp << laws_text;
+    }
+    const auto rec = rsc::laws::read_record((dir / ".laws.json.tmp").string());
+    std::filesystem::remove(dir / ".laws.json.tmp");
+    const auto tasks = tasks_of(rec, root);
+    const std::vector<std::pair<std::string, std::string>> files = {
+        {"laws.json", laws_text}, {"tasks.json", rsc::json::dump(rsc::laws::tasks_json(tasks), 1) + "\n"},
+        {"laws-report.md", report_md(data, rec, tasks, root)}};
+    int stale = 0;
+    for (const auto& [name, text] : files) {
+        if (!check) {
+            std::ofstream(dir / name) << text;
+            continue;
+        }
+        if (!std::filesystem::exists(dir / name) || read_file(dir / name) != text) {
+            std::fprintf(stderr, "rsc/spatium/%s is not what the record gives: run `rsc_laws write .`\n", name.c_str());
+            stale = 1;
+        }
+    }
+    if (!check) {
+        std::size_t open = 0;
+        for (const auto& t : tasks) open += t.triaged.empty();
+        std::fprintf(stderr, "%zu laws, %zu open tasks\n", rec.laws.size(), open);
+    }
+    return stale;
+}
+
+// The enumeration, written as the record.
+int discover(const std::filesystem::path& root, int max_size) {
+    World w;
+    w.tol = TOL;
+    all_spaces(w);
+    atoms(w, true);
+    for (int size = 2; size <= max_size; ++size) {
+        w.add(level(w, size));
+        std::fprintf(stderr, "size %d: %zu terms kept, %zu merged\n", size, w.pool.size(), w.ghosts.size());
+    }
+    std::FILE* sink = std::tmpfile();
+    rsc::laws::report(w, K, max_size, nullptr, sink);
+    std::rewind(sink);
+    std::string text;
+    for (int c; (c = std::fgetc(sink)) != EOF;) text += char(c);
+    std::fclose(sink);
+    auto data = rsc::json::parse(text);
+    if (!data) throw std::runtime_error("the enumeration's JSON: " + data.error());
+    return write_record(*data, root, false);
+}
+
+std::string run_out(const std::string& cmd, int& code) {
+    std::FILE* p = popen(cmd.c_str(), "r");
+    if (!p) throw std::runtime_error("cannot run: " + cmd);
+    std::string out;
+    char buf[4096];
+    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, p)) > 0;) out.append(buf, n);
+    code = pclose(p);
+    return out;
+}
+
+// The spaces whose headers' #include closure holds a file changed since REV (in the work tree at ROOT): the columns a
+// change must ask again. The closure is the compiler's (`-MM`), so it is the one the build sees.
+std::vector<std::string> changed_spaces(const std::filesystem::path& root, const std::string& rev) {
+    int code = 0;
+    const std::string q = "'" + root.string() + "'";
+    std::istringstream diff(run_out("git -C " + q + " diff --name-only " + rev, code));
+    if (code) throw std::runtime_error("git diff " + rev + " failed");
+    std::set<std::string> files;
+    for (std::string f; std::getline(diff, f);) files.insert(f);
+    std::vector<std::string> hit;
+    if (files.contains("tests/connectivity/probes.hpp") || files.contains("rsc/spatium/rsc_laws.cpp")) {
+        for (const auto& [s, h] : space_headers) hit.push_back(s);
+        return hit;
+    }
+    const char* env = std::getenv("CXX");
+    const std::string cxx = env && *env ? env : "g++";
+    std::map<std::string, std::set<std::string>> closures;
+    const auto closure = [&](const std::string& header) -> const std::set<std::string>& {
+        if (auto it = closures.find(header); it != closures.end()) return it->second;
+        int c = 0;
+        std::string deps = run_out(cxx + " -std=c++23 -MM -I" + q + "/include " + q + "/include/spatium/" + header, c);
+        if (c) throw std::runtime_error("cannot read the includes of " + header);
+        std::set<std::string> rel;
+        std::istringstream words(deps.substr(deps.find(':') + 1));
+        for (std::string w; words >> w;) {
+            if (w == "\\") continue;
+            const auto r = std::filesystem::relative(std::filesystem::weakly_canonical(w), std::filesystem::weakly_canonical(root));
+            rel.insert(r.generic_string());
+        }
+        return closures[header] = std::move(rel);
+    };
+    for (const auto& [s, headers] : space_headers)
+        for (const auto& h : headers) {
+            const auto& c = closure(h);
+            if (std::ranges::any_of(files, [&](const std::string& f) { return c.contains(f); })) { hit.push_back(s); break; }
+        }
+    return hit;
+}
+
 }  // namespace laws
 
+// rsc_laws discover ROOT [max size]   enumerate (7 by default), write laws.json, tasks.json, laws-report.md under ROOT
+// rsc_laws write ROOT [--check]       the last two again from laws.json (a triage changed); --check fails where any differs
+// rsc_laws changed ROOT REV           the spaces a change since REV reaches, a line each
 // rsc_laws [max size]            discover: enumerate, print the laws as JSON
 // rsc_laws check space...        check: laws on stdin, evaluated on those spaces alone
 // rsc_laws hold laws.json [space...]   the recorded laws again, on those spaces (all if none); fails on any change
@@ -482,6 +731,19 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "check") return laws::check(std::vector<std::string>(argv + 2, argv + argc));
     if (argc > 2 && std::string(argv[1]) == "hold") return laws::check(std::vector<std::string>(argv + 3, argv + argc), argv[2]);
     if (argc > 1 && std::string(argv[1]) == "held") return laws::held(argc > 2 ? std::atoi(argv[2]) : 7);
+    try {
+        if (argc > 2 && std::string(argv[1]) == "discover") return laws::discover(argv[2], argc > 3 ? std::atoi(argv[3]) : 7);
+        if (argc > 2 && std::string(argv[1]) == "write")
+            return laws::write_record(laws::parse_file(std::filesystem::path(argv[2]) / "rsc/spatium/laws.json"), argv[2],
+                                      argc > 3 && std::string(argv[3]) == "--check");
+        if (argc > 3 && std::string(argv[1]) == "changed") {
+            for (const auto& s : laws::changed_spaces(argv[2], argv[3])) std::printf("%s\n", s.c_str());
+            return 0;
+        }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "rsc_laws: %s\n", e.what());
+        return 2;
+    }
     if (argc > 1 && std::string(argv[1]) == "missing") {
         laws::World w;
         laws::all_spaces(w);

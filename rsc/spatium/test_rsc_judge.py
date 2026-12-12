@@ -18,13 +18,12 @@ CHECK = """834 laws checked on 2 spaces (H2, S2xH2): 3 changes
   H2: d(p,p) = d(exp(p,w),exp(p,w)) failed, now holds
   H2: 0 = d(q,q) failed, now holds
   S2xH2: d(p,q) = d(q,p) held, now fails
-A law that now fails is a regression; one that now holds is a gain -- run `rsc_laws.py discover` to take it.
 """
 
 
 class Ledger(unittest.TestCase):
     VERDICT = {"branch": "task/h2-1", "base": "main", "accept": True, "reason": "every step passed",
-               "task": TASK | {"check": "python3 rsc/spatium/rsc_laws.py check H2"},
+               "task": TASK | {"check": "rsc_laws hold rsc/spatium/laws.json H2"},
                "steps": [{"step": "size", "ok": True, "seen": {"touched": 6, "added": 10, "removed": 30, "S": 6.0}, "seconds": 0.0},
                          {"step": "no weaker", "ok": True, "seen": {"before": {"test_cases": 2}, "after": {"test_cases": 3}}, "seconds": 1.5},
                          {"step": "builds", "ok": True, "seen": "spatium_tests", "seconds": 700.0}]}
@@ -32,7 +31,7 @@ class Ledger(unittest.TestCase):
     def test_a_row_says_what_was_judged_by_whom_and_what_it_cost(self):
         r = rj.ledger_row(self.VERDICT, "abc", "a rule", [{"kind": "merge"}], "2026-11-13")
         self.assertEqual(r["move"], {"branch": "task/h2-1", "touched": 6, "added": 10, "removed": 30, "S": 6.0})
-        self.assertEqual(r["task"]["origin"], "python3 rsc/spatium/rsc_laws.py")
+        self.assertEqual(r["task"]["origin"], "rsc_laws hold rsc/spatium/laws.json H2")
         self.assertEqual(r["steps"], {"size": True, "no weaker": True, "builds": True})
         self.assertEqual(r["judge_seconds"], 701.5)
         self.assertEqual(r["interventions"], [{"kind": "merge"}])

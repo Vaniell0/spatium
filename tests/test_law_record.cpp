@@ -173,3 +173,40 @@ TEST_CASE("law record: what one space holds does not depend on another", "[rsc][
     // the case it must fail: B holds nothing of a pair whose side it cannot compute
     CHECK(rsc::laws::held(world(std::nan(""))).per_space == std::vector<std::size_t>{2, 0});
 }
+
+TEST_CASE("law record: a space breaking what its neighbours keep is a task, a class of half is not", "[rsc][laws]") {
+    rsc::laws::Record r;
+    r.spaces = {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"};
+    auto law = [](std::string lhs, std::string rhs, std::string hold, std::string defined) {
+        return rsc::laws::Recorded{lhs, "=", rhs, "", "", hold, defined, 4};
+    };
+    r.laws = {law("d(q,p)", "d(p,q)", "all", "all"),
+              law("q", "exp(p,log(p,q))", "1111111110", "1111111111"),   // nine of ten: J is a suspect
+              law("u", "log(p,exp(p,u))", "1111100000", "1111111111")};  // half: a class, not a defect
+    const auto check = [](const std::string& s) { return "hold " + s; };
+    auto tasks = rsc::laws::tasks_of(r, {}, 0.8, check, "discover");
+    REQUIRE(tasks.size() == 1);
+    CHECK(tasks[0].space == "J");
+    CHECK(tasks[0].claim == "q = exp(p,log(p,q))");
+    CHECK(tasks[0].check == "hold J");
+    // looked at and found no defect: still a task, with its reason
+    CHECK(rsc::laws::tasks_of(r, {{"J", "q = exp(p,log(p,q))", "local"}}, 0.8, check, "discover")[0].triaged == "local");
+    // the case it must fail: a law of half the spaces draws a class and no task
+    r.laws.erase(r.laws.begin(), r.laws.begin() + 2);
+    CHECK(rsc::laws::tasks_of(r, {}, 0.8, check, "discover").empty());
+    // arithmetic a tangent lacks is a task too
+    r.missing = {{"B", "unary minus on a tangent"}};
+    tasks = rsc::laws::tasks_of(r, {}, 0.8, check, "discover");
+    REQUIRE(tasks.size() == 1);
+    CHECK(tasks[0].kind == "missing operation");
+    CHECK(rsc::json::dump(rsc::laws::tasks_json(tasks), 1) ==
+          "[\n {\n  \"kind\": \"missing operation\",\n  \"space\": \"B\",\n  \"claim\": \"unary minus on a tangent\",\n"
+          "  \"check\": \"discover\"\n }\n]");
+}
+
+TEST_CASE("law record: written back as the records were first written", "[rsc][laws]") {
+    // ", " and ": " within a line, an element a line, ASCII only, an integral number without a point
+    const auto v = rsc::json::parse(R"({"a": [1, 2.5, "é😀"], "b": {}, "c": [], "d": null})");
+    REQUIRE(v);
+    CHECK(rsc::json::dump(*v, 1) == "{\n \"a\": [\n  1,\n  2.5,\n  \"\\u00e9\\ud83d\\ude00\"\n ],\n \"b\": {},\n \"c\": [],\n \"d\": null\n}");
+}
