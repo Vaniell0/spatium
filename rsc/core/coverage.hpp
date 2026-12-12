@@ -56,6 +56,22 @@ struct Outcome {
     bool kept() const { return ran == Ran::Ok && fresh > 0; }
 };
 
+// While it lives, `hit` records into `seen` and lists the points new to it in `fresh`; the one before is put back.
+class Recording {
+public:
+    Recording(std::unordered_set<std::uintptr_t>& seen, std::vector<std::uintptr_t>& fresh)
+        : seen_(detail::seen()), fresh_(detail::fresh()) {
+        detail::seen() = &seen, detail::fresh() = &fresh;
+    }
+    ~Recording() { detail::seen() = seen_, detail::fresh() = fresh_; }
+    Recording(const Recording&) = delete;
+    Recording& operator=(const Recording&) = delete;
+
+private:
+    std::unordered_set<std::uintptr_t>* seen_;
+    std::vector<std::uintptr_t>* fresh_;
+};
+
 class Keeper {
 public:
     // A body that is not Ok adds nothing: what a crash reached is not kept, as a fuzzer does not grow its corpus by it.
@@ -69,10 +85,12 @@ public:
         if (pid == 0) {
             close(fd[0]);
             std::vector<std::uintptr_t> got;
-            detail::seen() = &seen_, detail::fresh() = &got;
-            if (seconds) alarm(seconds);
-            const int rc = body();
-            detail::seen() = nullptr;
+            int rc;
+            {
+                const auto r = record(got);
+                if (seconds) alarm(seconds);
+                rc = body();
+            }
             const auto* p = reinterpret_cast<const char*>(got.data());
             for (std::size_t left = got.size() * sizeof got[0]; left;) {
                 const ssize_t w = write(fd[1], p, left);
@@ -111,6 +129,10 @@ public:
         for (auto p : points) o.fresh += seen_.insert(std::uintptr_t(p)).second;
         return o;
     }
+
+    // Recording against the points kept so far, for a child the caller forks itself (one child run over many inputs,
+    // each reported back and `admit`ted by the parent).
+    Recording record(std::vector<std::uintptr_t>& fresh) { return Recording(seen_, fresh); }
 
     std::size_t points() const { return seen_.size(); }
 

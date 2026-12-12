@@ -36,6 +36,14 @@ TEST_CASE("coverage: the keeper keeps a body by the points it reaches first", "[
     // a point outside a run is not counted
     cov::hit(&point[6]);
     CHECK(k.points() == 6);
+    // a recording opened by the caller lists what is new to the keeper; the parent admits it
+    std::vector<std::uintptr_t> fresh;
+    {
+        const auto r = k.record(fresh);
+        reach({0, 6, 7});
+    }
+    cov::hit(&point[5]);
+    CHECK(fresh.size() == 2);
 }
 
 namespace {
