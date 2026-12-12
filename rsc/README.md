@@ -170,10 +170,12 @@ without the model in the loop.
 ## Attaching RSC to a project
 
 A project gets an adapter: a program of its own, beside the project and outside Spatium, that includes `rsc/core`
-from a pinned commit of Spatium (by `-I` on a checkout of that commit) and gives the engine what only the project
-knows. Two adapters hold this method today, one for SQLite and one for a filesystem's tools; what they taught is
+from a copy of a pinned commit of Spatium (`git archive` of the commit into a directory of its own, never the live
+checkout, which builds against whatever branch is checked out) and gives the engine what only the project knows. Two adapters hold this method today, one for SQLite and one for a filesystem's tools; what they taught is
 below. The rule for every layer: each of its functions is connected, and each gets its checks (the laws it takes
-part in) and its opponents (what must agree with it, and what moves its inputs to where it breaks).
+part in) and its opponents (what must agree with it, and what moves its inputs to where it breaks). Two
+implementations of one judgement are opponents with no model to write: a checker's two modes run over the project's
+own test images found, on the first pass, one mode reporting hundreds of errors where the other reported none.
 
 **What the adapter declares.**
 
@@ -194,7 +196,9 @@ part in) and its opponents (what must agree with it, and what moves its inputs t
 **Controls written before the run.** Turn the reference (break the model on purpose): every change must land on the
 model alone. Revert a known fix: changes must land on every implementation and none on the model. Replay the
 finder over the history before the project's fixes, with a control for false alarms; a finder earns its place by
-catching some. A control that does not come out as written is a defect of the adapter, found before any of the
+catching some. When the bug a fix closes is older than the commits replayed, each old tree carries that fix on top,
+or the old bug fires on every tree and the control cannot hold; one tree left without it must give the changes the
+current code gives without the fix, which also shows the replay reaches the old code. A control that does not come out as written is a defect of the adapter, found before any of the
 project.
 
 **What is measured.** The free energy, as the judge measures it here (`rsc/core/judge.hpp`):
@@ -216,7 +220,9 @@ closure the compiler reports, or by the call graph of the -O0 IR (which laws a c
 takes a change on its checks and orders what it takes by the energy.
 
 **Coverage and triage.** Coverage per checker against the project's own tests, with the lines only the laws reach,
-is the yardstick and the refuter: it found functions of the filesystem's tree that no test of the project runs. When
+is the yardstick and the refuter: in the filesystem's tree it found a function no test calls and a branch no test
+takes (the step back to the previous leaf, which a walk by fresh searches cannot take at all: the node level already
+lands in the left leaf). When
 the tuples grow, laws that now fail equally on every space were chance; order laws across families of a sort are
 weaker than equalities. What was looked at and found no defect is kept with its reason.
 
@@ -225,8 +231,11 @@ terms apart breeds terms that count on every space: K is counted over every spel
 super-additive in the operations: one of SQLite's 18 tabled functions built only under an option took 45 % of the
 C layer's facts with it, every composition through it gone. gcc reads `-emit-llvm` as an entry point and writes
 assembly, so L needs clang. A release that predates exporting its internal functions holds nothing on that layer,
-which is not the same as being able to do nothing. Test leftovers (mounts, loop devices) are cleared after each
-test; NixOS has no `/bin/bash`.
+which is not the same as being able to do nothing. A project's own test that matches an error message can be
+vacuous: one grepped for a capitalised message for years after the message was lowercased, and passed whatever the
+checker said -- a project's tests get the same must-fail as the laws (break the code, see the test fail). Test
+leftovers (mounts, loop devices, device-mapper devices, which pin loop devices) are cleared after each test; NixOS
+has no `/bin/bash`.
 
 **What two projects showed.** SQLite over 62 releases (3.4.0 to 3.54.0 and the 3.8.x series): S over 18 targets of
 one workload rose from 0 to 34 bits, most of it in a hot stretch from 3.7.0 to 3.12 (a GROUP BY by index 22 times
