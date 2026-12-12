@@ -230,9 +230,15 @@ template<class Sig> std::vector<Pair> observed(const World<Sig>& w) {
     return found;
 }
 
-// What a world holds, cell by cell: every equal or ordered pair on each space it holds on, and each merge on each space
-// its kept term is defined on. A law that follows from others is held all the same, so this is the capability on the
-// closure of the laws, whatever the record keeps: the K of a project's energy.
+// What a world holds, cell by cell: every fact relating two of the terms enumerated (an equality, or of an ordered
+// sort each of a <= b and b <= a) on each space it holds on. A law that follows from others is held all the same, so
+// this is the capability on the closure of the laws, whatever the record keeps: the K of a project's energy. A merged
+// term is counted as the term it equals, with all its pairs: a pair of kept terms stands for every pair of their
+// classes, and a class of m terms holds m(m-1)/2 equalities on each space its kept term is defined on. So a change
+// that makes two terms equal everywhere, and merges them, keeps what they held instead of losing their pairs with
+// the rest. What it does not undo: the enumeration builds on kept terms only, so terms a defect keeps apart breed
+// terms a merge would not, counted on every space; two states of a project are compared on a world enumerated with
+// `add(batch, false)`, every spelling kept, a universe the values do not shape.
 struct Held {
     std::vector<std::size_t> per_space;
     std::size_t total = 0;
@@ -241,16 +247,36 @@ struct Held {
 template<class Sig> Held held(const World<Sig>& w) {
     Held h;
     h.per_space.assign(w.spaces.size(), 0);
-    auto add = [&](std::uint64_t mask) {
+    auto add = [&](std::uint64_t mask, std::size_t cells) {
         for (std::size_t k = 0; k < w.spaces.size(); ++k)
-            if (mask >> k & 1) ++h.per_space[k], ++h.total;
+            if (mask >> k & 1) h.per_space[k] += cells, h.total += cells;
     };
-    for (const auto& p : observed(w)) add(p.hold);
-    for (const auto& [t, o] : w.ghosts) {
+    std::vector<std::size_t> m(w.pool.size(), 1);   // the class of each kept term: itself and the terms merged into it
+    for (const auto& g : w.ghosts) ++m[g.second];
+    // A cell is one fact on one space. Of an ordered sort the facts are a <= b and b <= a, so an equality is two and a
+    // strict order one: an equality that becomes an order is a fact lost. Of another sort the fact is a = b. Each is
+    // read per space: `observed` keeps a <= b with every space where it holds, those where a = b among them, only
+    // when some space has it strict, so the facts are rebuilt from the masks -- else a space would hold more where
+    // another space is wrong.
+    struct Facts { std::uint64_t eq = 0, le = 0, ge = 0; };
+    std::map<std::pair<int, int>, Facts> pairs;
+    for (const auto& p : observed(w)) {
+        auto& f = pairs[std::minmax(p.a, p.b)];
+        if (!p.le) f.eq |= p.hold;
+        else if (p.a < p.b) f.le |= p.hold;
+        else f.ge |= p.hold;
+    }
+    for (const auto& [ab, f] : pairs) {
+        const std::size_t cells = m[ab.first] * m[ab.second];
+        if (Sig::ordered(w.pool[ab.first].sort)) add(f.le | f.eq, cells), add(f.ge | f.eq, cells);
+        else add(f.eq, cells);
+    }
+    for (std::size_t o = 0; o < m.size(); ++o) {
+        if (m[o] < 2) continue;
         std::uint64_t def = 0;
         for (std::size_t k = 0; k < w.spaces.size(); ++k)
             if (w.spaces[k]->pool[o].defined()) def |= std::uint64_t{1} << k;
-        add(def);
+        add(def, m[o] * (m[o] - 1) / 2 * (Sig::ordered(w.pool[o].sort) ? 2 : 1));
     }
     return h;
 }

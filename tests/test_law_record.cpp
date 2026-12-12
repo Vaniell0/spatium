@@ -7,6 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <memory>
 #include <stdexcept>
 
@@ -106,4 +107,69 @@ TEST_CASE("law record: what a world holds is counted cell by cell, whatever the 
     // the case it must fail: with B's z apart from x and y, B holds two cells fewer than with all three equal
     CHECK(rsc::laws::held(world(2)).total == 6);
     CHECK(rsc::laws::held(world(5)).total < rsc::laws::held(world(2)).total);
+    // y equals x wherever both are defined, so an engine keeps x and merges y into it: the world holds what it held,
+    // y's pairs with z included -- a merge is a law found, never capability lost
+    struct Two final : rsc::laws::Space<Sig> {
+        Two(std::string n, double x, double z) {
+            name = std::move(n);
+            for (double v : {x, z}) {
+                rsc::laws::Rows r;
+                r.at.assign(4, std::vector<double>{v});
+                r.count = 4;
+                pool.push_back(r);
+            }
+        }
+        void stage(const std::vector<rsc::laws::Term<Sig>>&) override {}
+        void accept(std::size_t) override {}
+        void clear_stage() override {}
+    };
+    rsc::laws::World<Sig> merged;
+    for (int i = 0; i < 2; ++i) merged.pool.push_back(rsc::laws::Term<Sig>{Op::Var, -1, -1, -1, 0, Sort::S});
+    merged.ghosts.emplace_back(rsc::laws::Term<Sig>{Op::Var, -1, -1, -1, 0, Sort::S}, 0);
+    merged.spaces.push_back(std::make_unique<Two>("A", 1, 1));
+    merged.spaces.push_back(std::make_unique<Two>("B", 2, 5));
+    CHECK(rsc::laws::held(merged).per_space == h.per_space);
+}
+
+namespace {
+struct OrderedSig {
+    using Op = ::Op;
+    using Sort = ::Sort;
+    static bool is_var(Op) { return true; }
+    static bool is_const(Op) { return false; }
+    static bool is_mul(Op) { return false; }
+    static bool is_add(Op) { return false; }
+    static bool ordered(Sort) { return true; }
+    static bool interesting(const rsc::laws::Term<OrderedSig>&) { return true; }
+};
+}  // namespace
+
+TEST_CASE("law record: what one space holds does not depend on another", "[rsc][laws]") {
+    struct Two final : rsc::laws::Space<OrderedSig> {
+        Two(std::string n, double x, double y) {
+            name = std::move(n);
+            for (double v : {x, y}) {
+                rsc::laws::Rows r;
+                const bool def = !std::isnan(v);
+                r.at.assign(4, def ? std::vector<double>{v} : std::vector<double>{});
+                r.count = def ? 4 : 0;
+                pool.push_back(r);
+            }
+        }
+        void stage(const std::vector<rsc::laws::Term<OrderedSig>>&) override {}
+        void accept(std::size_t) override {}
+        void clear_stage() override {}
+    };
+    auto world = [](double by) {
+        rsc::laws::World<OrderedSig> w;
+        for (int i = 0; i < 2; ++i) w.pool.push_back(rsc::laws::Term<OrderedSig>{Op::Var, -1, -1, -1, 0, Sort::S});
+        w.spaces.push_back(std::make_unique<Two>("A", 1, 1));
+        w.spaces.push_back(std::make_unique<Two>("B", 1, by));
+        return w;
+    };
+    // x = y on A either way, two facts (x <= y, y <= x); on B equal, then strictly ordered: one fact fewer, on B only
+    CHECK(rsc::laws::held(world(1)).per_space == std::vector<std::size_t>{2, 2});
+    CHECK(rsc::laws::held(world(2)).per_space == std::vector<std::size_t>{2, 1});
+    // the case it must fail: B holds nothing of a pair whose side it cannot compute
+    CHECK(rsc::laws::held(world(std::nan(""))).per_space == std::vector<std::size_t>{2, 0});
 }

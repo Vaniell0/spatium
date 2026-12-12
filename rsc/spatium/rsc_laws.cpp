@@ -371,14 +371,16 @@ int run(int max_size, const char* derivations = nullptr) {
     return rsc::laws::report(w, K, max_size, derivations);
 }
 
-// What the spaces hold up to a size, cell by cell (law_engine `held`): every equal or ordered pair of terms on each
-// space it holds on, the laws a record keeps and the ones that follow from them alike -- the capability of an energy.
+// What the spaces hold up to a size, cell by cell (law_engine `held`): every fact relating two terms on each space it
+// holds on, the laws a record keeps and the ones that follow from them alike -- the capability of an energy. Every
+// spelling is enumerated, nothing merged: which terms a merged enumeration builds depends on the values (a defect that
+// keeps two terms apart on one space breeds terms that count on all), so only this universe compares two states.
 int held(int max_size) {
     World w;
     w.tol = TOL;
     all_spaces(w);
-    atoms(w, true);
-    for (int size = 2; size <= max_size; ++size) w.add(level(w, size));
+    atoms(w, false);
+    for (int size = 2; size <= max_size; ++size) w.add(level(w, size), false);
     const auto h = rsc::laws::held(w);
     std::printf("{\"max_size\": %d, \"terms\": %zu, \"merged\": %zu, \"held\": %zu, \"per_space\": {", max_size, w.pool.size(),
                 w.ghosts.size(), h.total);
