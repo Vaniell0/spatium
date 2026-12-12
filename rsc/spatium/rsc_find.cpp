@@ -8,7 +8,9 @@
 //                             (rsc/core/anneal.hpp): dropping a member shortens the description by its body's bits in the
 //                             law code's -O0 IR (LAWS.ll, rsc/core/ir_length.hpp) and loses the routes through it; K, the
 //                             facts held, is taken as kept, and a drop that leaves an operation with no agreeing route is
-//                             refused. Prints each single drop's dE, dS and t*, then what each temperature keeps.
+//                             refused, as is one of a member a concept the type satisfies asks for (graph.json's concept
+//                             "members"). Prints each single drop's dE, dS, t* and the law code's direct callers of the
+//                             member (not through the access point), then what each temperature keeps.
 //
 // The routes are compiled into this program by the build (rsc_find_emit writes them); the report carries calls (the
 // cost), not times, which differ between runs.
@@ -103,15 +105,26 @@ int anneal_members(const rsc_find::View& g, const std::vector<rsc_find::Target>&
     }
     const double per_instruction = rsc::ir::bits(L) / double(L.instructions);
     std::map<string, std::size_t> by_name;   // graph spelling of `Class::op(` -> instructions
+    std::map<string, std::set<string>> symbols_of;   // the same -> its symbols
+    std::map<string, string> spelled;   // symbol -> its graph spelling
     for (const auto& [symbol, n] : L.per_function) {
         int status = 0;
         char* d = abi::__cxa_demangle(symbol.c_str(), nullptr, nullptr, &status);
         if (status != 0 || !d) continue;
         string name = graph_spelling(d);
         std::free(d);
+        spelled[symbol] = name;
         const auto paren = name.find('(');
-        if (paren != string::npos) by_name[name.substr(0, paren + 1)] += n;
+        if (paren != string::npos) by_name[name.substr(0, paren + 1)] += n, symbols_of[name.substr(0, paren + 1)].insert(symbol);
     }
+    // who calls a member by name, not through the access point that would derive it if the member were gone
+    const auto direct_callers = [&](const std::set<string>& targets) {
+        std::set<string> out;
+        for (const auto& [caller, callees] : L.calls)
+            for (const auto& c : callees)
+                if (targets.contains(c) && spelled[caller].find("access_detail::") == string::npos) out.insert(caller);
+        return out;
+    };
     // the moves: a member a route agrees through, whose body the law code holds
     std::set<rsc_find::NodeKey> seen_nodes;
     for (const auto& t : targets)
@@ -121,7 +134,7 @@ int anneal_members(const rsc_find::View& g, const std::vector<rsc_find::Target>&
                     if (std::get<2>(n) == "member") seen_nodes.insert(n);
     // A move is one member of a class template, whatever its arguments: `Hyperbolic<N>::distance` is one function of the
     // source for every N, so dropping it drops every instantiation and every route through any of them.
-    struct Part { string name; rsc_find::NodeSet nodes; double bits = 0; };
+    struct Part { string name; rsc_find::NodeSet nodes; double bits = 0; std::set<string> symbols, needed_by; std::size_t callers = 0; };
     std::map<string, Part> grouped;
     for (const auto& n : seen_nodes) {
         const string cpp = g.cpp_of(std::get<0>(n));
@@ -132,9 +145,16 @@ int anneal_members(const rsc_find::View& g, const std::vector<rsc_find::Target>&
         p.name = name;
         p.nodes.insert(n);
         p.bits += double(it->second) * per_instruction;
+        p.symbols.insert(symbols_of[it->first].begin(), symbols_of[it->first].end());
+        for (const auto& c : g.concepts_needing(std::get<0>(n), std::get<1>(n))) p.needed_by.insert(c);
     }
     std::vector<Part> parts;
-    for (auto& [name, p] : grouped) parts.push_back(std::move(p));
+    for (auto& [name, p] : grouped) {
+        p.callers = direct_callers(p.symbols).size();
+        parts.push_back(std::move(p));
+    }
+    // a member a concept the type satisfies asks for is not a small move: dropping it changes what the type is
+    const auto blocked = [&](std::size_t i) { return !parts[i].needed_by.empty(); };
     if (parts.empty()) throw std::runtime_error("no member of a route was found in " + ll);
     const double L0 = rsc::ir::bits(L);
     const auto dropped_of = [&](const rsc::anneal::State& x) {
@@ -154,7 +174,7 @@ int anneal_members(const rsc_find::View& g, const std::vector<rsc_find::Target>&
     const auto [e0, lost0] = energy(none);
     std::printf("law code %.0f bits, %zu functions; K %.0f; S %.3f bits; %zu members of class templates on agreeing routes\n\n", L0,
                 L.functions, K, e0.S, parts.size());
-    std::printf("%-44s %8s %10s %8s %10s  %s\n", "drop alone", "bits", "dE", "dS", "t*", "");
+    std::printf("%-44s %8s %8s %10s %8s %10s  %s\n", "drop alone", "bits", "callers", "dE", "dS", "t*", "");
     std::vector<double> tau;
     std::vector<std::pair<double, string>> rows;
     for (std::size_t i = 0; i < parts.size(); ++i) {
@@ -162,11 +182,16 @@ int anneal_members(const rsc_find::View& g, const std::vector<rsc_find::Target>&
         x[i] = true;
         const auto [e, lost] = energy(x);
         const rsc::judge::Move m = rsc::judge::move_of(e0, e);
-        if (!lost) tau.push_back(m.tau_star());
-        char line[256];
-        std::snprintf(line, sizeof line, "%-44s %8.0f %10.6f %8.3f %10.6f  %s", parts[i].name.c_str(),
-                      parts[i].bits, m.dE, m.dS, m.tau_star(), lost ? "refused: an operation left with no route" : m.when().c_str());
-        rows.push_back({lost ? 1e300 : m.tau_star(), line});
+        if (!lost && !blocked(i)) tau.push_back(m.tau_star());
+        string why = lost ? "refused: an operation left with no route" : m.when();
+        if (!lost && blocked(i)) {
+            why = "blocked: asked for by";
+            for (const auto& c : parts[i].needed_by) why += " " + c;
+        }
+        char line[512];
+        std::snprintf(line, sizeof line, "%-44s %8.0f %8zu %10.6f %8.3f %10.6f  %s", parts[i].name.c_str(), parts[i].bits,
+                      parts[i].callers, m.dE, m.dS, m.tau_star(), why.c_str());
+        rows.push_back({lost || blocked(i) ? 1e300 : m.tau_star(), line});
     }
     std::sort(rows.begin(), rows.end());
     for (const auto& [t, line] : rows) std::printf("%s\n", line.c_str());
@@ -175,7 +200,11 @@ int anneal_members(const rsc_find::View& g, const std::vector<rsc_find::Target>&
     const auto run = rsc::anneal::anneal(parts.size(), none, [&](const auto& x, double t) {
         const auto [e, lost] = energy(x);
         return e.E() - t * e.S;
-    }, [&](const auto& x) { return std::get<1>(energy(x)) == 0; }, schedule);
+    }, [&](const auto& x) {
+        for (std::size_t i = 0; i < x.size(); ++i)
+            if (x[i] && blocked(i)) return false;
+        return std::get<1>(energy(x)) == 0;
+    }, schedule);
     std::printf("\n%12s %5s %10s %8s %12s %7s\n", "t", "kept", "E", "S", "F", "taken");
     std::size_t prev = parts.size();
     for (const auto& level : run) {

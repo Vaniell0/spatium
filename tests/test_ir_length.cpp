@@ -85,6 +85,11 @@ TEST_CASE("ir length: in bits, each instruction coded by its opcode", "[rsc][ene
     // a call's markers are not its opcode
     CHECK(rsc::ir::detail::opcode("  %3 = tail call double @f(double %2)") == "call");
     CHECK(rsc::ir::detail::opcode("  store double %x, ptr %x.addr, align 8") == "store");
+    // who calls whom, by symbol: f calls nothing; a body that calls g has it among its callees
+    CHECK(a.calls.at("_Z1fd").empty());
+    const auto c = rsc::ir::length_of(module_a.substr(0, module_a.find("  ret double")) + "  %9 = call i32 @_Z1gv()\n" +
+                                      module_a.substr(module_a.find("  ret double")), "include/spatium/");
+    CHECK(c.calls.at("_Z1fd") == std::set<std::string>{"_Z1gv"});
     // the case it must fail: three more instructions of one opcode are fewer bits apiece but more in all
     const std::string more = module_a.substr(0, module_a.find("  ret double")) + "  %1 = load double, ptr %x.addr, align 8\n"
         "  %2 = load double, ptr %x.addr, align 8\n  %3 = load double, ptr %x.addr, align 8\n" + module_a.substr(module_a.find("  ret double"));

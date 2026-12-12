@@ -6,7 +6,8 @@
 // header, its arity, whether it takes one type -- and the concepts that take one type an entry of the X-macro
 // RSC_GRAPH_UNARY, which gen_graph evaluates on every type. `refines` edges are parsed: `A<S>` among the terms of
 // B's top-level conjunction (or B's parameter constrained `A S`) means B is built from A; `A<S> || C<S>` refines
-// neither. The id is the bare name unless two concepts share it, then the namespace below spatium:: is kept.
+// neither. The id is the bare name unless two concepts share it, then the namespace below spatium:: is kept. A one-type
+// concept also lists the members it calls on its type's objects (`members`): what a type must declare to satisfy it.
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -300,6 +301,27 @@ std::set<std::pair<std::string, std::string>> concept_graph(std::vector<Concept>
 
 std::string quoted(const std::string& s) { return "\"" + s + "\""; }
 
+// The members a one-type concept calls on its type's objects: every `v.name(` in its body where v is declared there as
+// an object of the parameter (`const S& space` -> `space.distance(p, q)` is distance). What a type must declare itself
+// to satisfy the concept, as against what it can be asked through an access point.
+std::string members_of(const Concept& c) {
+    if (!c.unary || c.params.empty()) return "";
+    const auto [pname, constraint] = param_name(c.params[0]);
+    if (!pname) return "";
+    const std::regex declared("(?:const\\s+)?" + escaped(*pname) + R"(\s*&\s*(\w+))");
+    std::set<std::string> objects, members;
+    for (auto it = std::sregex_iterator(c.body.begin(), c.body.end(), declared); it != std::sregex_iterator(); ++it)
+        objects.insert((*it)[1]);
+    for (const auto& o : objects) {
+        const std::regex call("\\b" + escaped(o) + R"(\s*\.\s*(\w+)\s*\()");
+        for (auto it = std::sregex_iterator(c.body.begin(), c.body.end(), call); it != std::sregex_iterator(); ++it)
+            members.insert((*it)[1]);
+    }
+    std::string out;
+    for (const auto& m : members) out += (out.empty() ? "" : " ") + m;
+    return out;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -320,11 +342,11 @@ int main(int argc, char** argv) try {
     o << "\n#define RSC_GRAPH_UNARY(C)";
     for (const auto& c : concepts)
         if (c.unary) o << " \\\n    C(" << quoted(c.id) << ", " << c.cpp << ")";
-    o << "\n\nnamespace rsc_graph {\nstruct ConceptRow { const char *id, *cpp, *header; int arity; bool unary; };\n"
+    o << "\n\nnamespace rsc_graph {\nstruct ConceptRow { const char *id, *cpp, *header; int arity; bool unary; const char* members; };\n"
       << "inline constexpr ConceptRow concept_rows[] = {\n";
     for (const auto& c : concepts)
         o << "    {" << quoted(c.id) << ", " << quoted(c.cpp) << ", " << quoted(c.header) << ", " << c.params.size() << ", "
-          << (c.unary ? "true" : "false") << "},\n";
+          << (c.unary ? "true" : "false") << ", " << quoted(members_of(c)) << "},\n";
     o << "};\nstruct RefineRow { const char *from, *to; };\ninline constexpr RefineRow refine_rows[] = {\n";
     for (const auto& [a, b] : refines) o << "    {" << quoted(a) << ", " << quoted(b) << "},\n";
     o << "};\n}  // namespace rsc_graph\n";

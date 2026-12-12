@@ -161,6 +161,20 @@ public:
     }
 
     const rsc::Graph& core() const { return g_; }
+    // the concepts a type satisfies that ask its objects for `member` themselves (a concept node's "members"): what the
+    // type must keep declaring to stay what it is
+    std::vector<string> concepts_needing(const string& type, const string& member) const {
+        std::vector<string> out;
+        for (const auto& e : doc_.get("edges")->array()) {
+            if (e.get("kind")->string() != "satisfies" || e.get("from")->string() != type) continue;
+            const auto it = node_.find(e.get("to")->string());
+            const rsc::json::Value* m = it == node_.end() ? nullptr : it->second->get("members");
+            if (m && m->is_array())
+                for (const auto& x : m->array())
+                    if (x.string() == member) out.push_back(e.get("to")->string());
+        }
+        return out;
+    }
     // the C++ name of a type node (its "cpp"), empty where the graph gives none
     string cpp_of(const string& id) const {
         const auto it = node_.find(id);

@@ -29,6 +29,7 @@ struct Length {
     std::map<std::string, std::size_t> per_file;   // instructions by source file
     std::map<std::string, std::size_t> opcodes;    // instructions by opcode
     std::map<std::string, std::size_t> per_function;   // instructions by symbol
+    std::map<std::string, std::set<std::string>> calls;   // symbol -> the symbols its body calls
 };
 
 // The instructions coded by opcode under their own frequencies: N H, in bits.
@@ -74,7 +75,7 @@ inline std::string opcode(std::string_view line) {
 
 // Adds the functions of one module's IR text that `seen` does not hold yet.
 inline void add_module(std::istream& in, std::string_view prefix, Length& out, std::set<std::string>& seen) {
-    struct Body { std::string symbol, dbg; std::size_t count; std::map<std::string, std::size_t> ops; };
+    struct Body { std::string symbol, dbg; std::size_t count; std::map<std::string, std::size_t> ops; std::set<std::string> callees; };
     std::vector<Body> bodies;
     std::map<std::string, std::string> subprogram_file, file_path;   // !N -> !F, !F -> path
     std::string line;
@@ -82,14 +83,21 @@ inline void add_module(std::istream& in, std::string_view prefix, Length& out, s
     while (std::getline(in, line)) {
         if (open) {
             if (line == "}") open = nullptr;
-            else if (detail::instruction(line)) ++open->count, ++open->ops[detail::opcode(line)];
+            else if (detail::instruction(line)) {
+                ++open->count;
+                const std::string op = detail::opcode(line);
+                ++open->ops[op];
+                if (op == "call" || op == "invoke")
+                    if (const auto at = line.find(" @"); at != std::string::npos)
+                        open->callees.insert(line.substr(at + 2, line.find('(', at) - at - 2));
+            }
             continue;
         }
         if (line.starts_with("define ")) {
             const auto at = line.find(" @");
             const auto end = line.find('(', at);
             const auto dbg = line.rfind("!dbg !");
-            bodies.push_back({line.substr(at + 2, end - at - 2), dbg == std::string::npos ? "" : line.substr(dbg + 5, line.find(' ', dbg + 5) - dbg - 5), 0, {}});
+            bodies.push_back({line.substr(at + 2, end - at - 2), dbg == std::string::npos ? "" : line.substr(dbg + 5, line.find(' ', dbg + 5) - dbg - 5), 0, {}, {}});
             if (line.ends_with("{")) open = &bodies.back();
             continue;
         }
@@ -110,6 +118,7 @@ inline void add_module(std::istream& in, std::string_view prefix, Length& out, s
         out.instructions += b.count;
         out.per_file[path->second] += b.count;
         out.per_function[b.symbol] = b.count;
+        out.calls[b.symbol] = b.callees;
         for (const auto& [op, n] : b.ops) out.opcodes[op] += n;
     }
 }
