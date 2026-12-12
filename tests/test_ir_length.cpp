@@ -5,6 +5,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -72,4 +74,22 @@ entry:
     rsc::ir::add_module(one, "include/spatium/", L, seen);
     rsc::ir::add_module(two, "include/spatium/", L, seen);
     CHECK(L.instructions == 3);
+}
+
+TEST_CASE("ir length: in bits, each instruction coded by its opcode", "[rsc][energy]") {
+    // alloca, load, ret: three opcodes once each, log2 3 bits an instruction
+    const auto a = rsc::ir::length_of(module_a, "include/spatium/");
+    CHECK(a.opcodes == std::map<std::string, std::size_t>{{"alloca", 1}, {"load", 1}, {"ret", 1}});
+    CHECK(std::abs(rsc::ir::bits(a) - 3 * std::log2(3.0)) < 1e-12);
+    CHECK(rsc::ir::bits(rsc::ir::length_of(module_b, "include/spatium/")) == rsc::ir::bits(a));   // renamed, the same
+    // a call's markers are not its opcode
+    CHECK(rsc::ir::detail::opcode("  %3 = tail call double @f(double %2)") == "call");
+    CHECK(rsc::ir::detail::opcode("  store double %x, ptr %x.addr, align 8") == "store");
+    // the case it must fail: three more instructions of one opcode are fewer bits apiece but more in all
+    const std::string more = module_a.substr(0, module_a.find("  ret double")) + "  %1 = load double, ptr %x.addr, align 8\n"
+        "  %2 = load double, ptr %x.addr, align 8\n  %3 = load double, ptr %x.addr, align 8\n" + module_a.substr(module_a.find("  ret double"));
+    const auto m = rsc::ir::length_of(more, "include/spatium/");
+    CHECK(m.instructions == 6);
+    CHECK(rsc::ir::bits(m) / 6 < rsc::ir::bits(a) / 3);
+    CHECK(rsc::ir::bits(m) > rsc::ir::bits(a));
 }

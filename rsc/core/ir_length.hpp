@@ -5,8 +5,13 @@
 // length is the instructions in its body -- not the labels, not the debug records. A function is counted once by its
 // symbol, so the same template instantiated in two modules is one function; two bodies under two names are two.
 // Knows nothing of any library: the prefix says whose functions are counted.
+//
+// In bits, the length is a code length: each instruction coded by its opcode under the frequencies of the opcodes the
+// project's functions use, the cross-entropy of a model of order zero, N H(opcodes) -- what a model of the code that
+// knows nothing but those frequencies needs, so that a description is in the unit the entropy of its routes is.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <fstream>
 #include <map>
@@ -22,7 +27,15 @@ namespace rsc::ir {
 struct Length {
     std::size_t functions = 0, instructions = 0;
     std::map<std::string, std::size_t> per_file;   // instructions by source file
+    std::map<std::string, std::size_t> opcodes;    // instructions by opcode
 };
+
+// The instructions coded by opcode under their own frequencies: N H, in bits.
+inline double bits(const Length& l) {
+    double b = 0;
+    for (const auto& [op, n] : l.opcodes) b -= double(n) * std::log2(double(n) / double(l.instructions));
+    return b;
+}
 
 namespace detail {
 inline std::string_view field(std::string_view line, std::string_view key) {
@@ -43,11 +56,24 @@ inline bool instruction(std::string_view line) {
     if (text.empty() || text.starts_with(';') || text.starts_with("#dbg_")) return false;
     return text.find("@llvm.dbg.") == std::string_view::npos;
 }
+// the opcode of an instruction line: the word after `%x = `, past the markers of a call (`tail`, `musttail`, `notail`)
+inline std::string opcode(std::string_view line) {
+    auto text = line.substr(line.find_first_not_of(' '));
+    if (text.starts_with('%')) {
+        const auto eq = text.find(" = ");
+        if (eq != std::string_view::npos) text = text.substr(eq + 3);
+    }
+    for (;;) {
+        const auto word = text.substr(0, text.find(' '));
+        if (word != "tail" && word != "musttail" && word != "notail") return std::string(word);
+        text = text.substr(word.size() + 1);
+    }
+}
 }  // namespace detail
 
 // Adds the functions of one module's IR text that `seen` does not hold yet.
 inline void add_module(std::istream& in, std::string_view prefix, Length& out, std::set<std::string>& seen) {
-    struct Body { std::string symbol, dbg; std::size_t count; };
+    struct Body { std::string symbol, dbg; std::size_t count; std::map<std::string, std::size_t> ops; };
     std::vector<Body> bodies;
     std::map<std::string, std::string> subprogram_file, file_path;   // !N -> !F, !F -> path
     std::string line;
@@ -55,14 +81,14 @@ inline void add_module(std::istream& in, std::string_view prefix, Length& out, s
     while (std::getline(in, line)) {
         if (open) {
             if (line == "}") open = nullptr;
-            else if (detail::instruction(line)) ++open->count;
+            else if (detail::instruction(line)) ++open->count, ++open->ops[detail::opcode(line)];
             continue;
         }
         if (line.starts_with("define ")) {
             const auto at = line.find(" @");
             const auto end = line.find('(', at);
             const auto dbg = line.rfind("!dbg !");
-            bodies.push_back({line.substr(at + 2, end - at - 2), dbg == std::string::npos ? "" : line.substr(dbg + 5, line.find(' ', dbg + 5) - dbg - 5), 0});
+            bodies.push_back({line.substr(at + 2, end - at - 2), dbg == std::string::npos ? "" : line.substr(dbg + 5, line.find(' ', dbg + 5) - dbg - 5), 0, {}});
             if (line.ends_with("{")) open = &bodies.back();
             continue;
         }
@@ -82,6 +108,7 @@ inline void add_module(std::istream& in, std::string_view prefix, Length& out, s
         ++out.functions;
         out.instructions += b.count;
         out.per_file[path->second] += b.count;
+        for (const auto& [op, n] : b.ops) out.opcodes[op] += n;
     }
 }
 
