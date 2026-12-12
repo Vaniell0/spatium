@@ -52,8 +52,18 @@ described once, every route kept. The regulation is E against S, and the schedul
 A proposer, a model or a search, works at t > 0: it makes variants. The judge and the library's laws are the exact
 side, the limit t -> 0. A law does not say where to grow; growth goes where proposals fall outside the known laws and
 the judge accepts them, and a law that holds on some spaces and breaks on their neighbours marks the edge of a domain.
-Compressing is finding the symmetry under which variants are one. No tool computes F yet; the judge still measures the
-size of a change in files.
+Compressing is finding the symmetry under which variants are one.
+
+The judge measures it. L is the law code's -O0 IR in bits, each instruction coded by its opcode under the project's own
+frequencies (the cross-entropy of a model of order zero, which a model of the code later replaces); K is the facts the
+spaces hold over every spelling of their terms, an equality of numbers two facts (a <= b and b <= a), so a space's count
+depends on its own values alone; S is the entropy of the routes. For a change it accepts it reports dE, dS and the
+temperature t* = dE / dS at which the move starts to lower F: above it where dS > 0, below it where dS < 0, at every t
+or none where S does not move. A move is ordered with no t chosen; t is the schedule's. The first move measured, the
+exact hyperbolic distance, left S where it was and raised E by 0.0005 bits a fact: it was taken on its task, not on F.
+The laws and the routes see different defects: a distance 1e-8 off at zero passes the routes (within their tolerance)
+and fails the laws, and a distance scaled by 1.001 passes every law up to size 7, since the one that ties it to the
+metric, d^2 = g(log, log), needs size 8.
 
 ## One loop, four quarters
 
@@ -66,7 +76,7 @@ search is both the teacher of what is learned and its second check.
 | quarter | what it does | built | where |
 |---|---|---|---|
 | synthesise | finds a route that is missing, or cheaper than the reference | routes over the typed graph, run and certified; particular analytic solutions on an interval, in pieces where one expression does not reach the tolerance; the laws of the spaces, found by enumeration | `rsc/core/graph.hpp`, `rsc/spatium/find.hpp`, `rsc/spatium/rsc_laws.cpp`, `rsc/spatium/categorical_laws.hpp` (the laws of the distributions sized at run time in double, float and Interval); the synthesis of particular solutions in `include/spatium/answer/synthesis.hpp`, in the library because the site's page calls it |
-| certify | says where and how strongly a route agrees with the reference | pairs of paths with the bound each path promises; certificates on a dense sample; numbers whose proved digits are counted by `Interval`; a judge that takes a change only on checks | `tests/symmetry/`, `include/spatium/core/interval.hpp`, `rsc/spatium/rsc_judge.py` |
+| certify | says where and how strongly a route agrees with the reference | pairs of paths with the bound each path promises; certificates on a dense sample; numbers whose proved digits are counted by `Interval`; a judge that takes a change only on checks | `tests/symmetry/`, `include/spatium/core/interval.hpp`, `rsc/spatium/rsc_judge.cpp`, `rsc/core/judge.hpp` |
 | lower | the same route in a cheaper form, checked by a pair against the form before | IR fields lowered to POD and GLSL, the interpreter against the lowered form | `include/spatium/io/field_glsl.hpp` |
 | learn | keeps a memory of searches that makes the next one cheaper | the tree search makes the targets (the distribution of its visits, the result of a game); a student is fitted to them and distilled down to the cheapest rung that still agrees with the search, its cost counted in bits; the derivations of the laws written out as training items | `rsc/core/tree_search.hpp`, `rsc/spatium/rsc_laws.cpp`; the models it fits are the library's |
 
@@ -114,10 +124,11 @@ On a project, the part of the loop that runs today is the loop of tasks over the
    reaches, a meaning written twice.
 4. **Proposal.** `rsc_propose.py --task N` hands it to the fixer in a work tree of its own, with nothing it can
    push.
-5. **Verdict.** `rsc_judge.py BRANCH --task N` decides; a branch it accepts becomes a pull request.
+5. **Verdict.** `rsc_judge BRANCH --task N` decides; a branch it accepts becomes a pull request.
 
 The judge checks, in order: the size of the change, every test of the base kept by name, the build, the
-tests, the task done, no law lost where the change reached. Each way a branch slipped through becomes a rule
+tests, the task done, no law lost where the change reached. Then it measures where the change moves F (`--energy REV`
+gives one state's); that orders the branches it took and never refuses one. Each way a branch slipped through becomes a rule
 and a case the rule must refuse. A finder earns its place by the past: replayed on the trees before the
 project's fixes, it must catch some of them.
 

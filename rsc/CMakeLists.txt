@@ -129,3 +129,8 @@ endif()
 add_executable(rsc_energy spatium/rsc_energy.cpp)
 target_include_directories(rsc_energy PRIVATE ${PROJECT_SOURCE_DIR})
 target_compile_features(rsc_energy PRIVATE cxx_std_23)
+
+# rsc_judge: whether a branch does a task and nothing gets worse, and where it moves the free energy (rsc_judge.cpp).
+add_executable(rsc_judge spatium/rsc_judge.cpp)
+target_include_directories(rsc_judge PRIVATE ${PROJECT_SOURCE_DIR})
+target_compile_features(rsc_judge PRIVATE cxx_std_23)

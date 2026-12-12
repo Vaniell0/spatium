@@ -60,6 +60,7 @@ using Object = std::vector<std::pair<std::string, Value>>;
 
 struct Value {
     std::variant<std::nullptr_t, bool, double, std::string, Array, Object> v{nullptr};
+    bool real = false;   // a number read with a point or an exponent: written back so, 6.0 and not 6
 
     bool is_object() const { return std::holds_alternative<Object>(v); }
     bool is_array() const { return std::holds_alternative<Array>(v); }
@@ -138,7 +139,9 @@ private:
         double x = 0;
         const auto [p, ec] = std::from_chars(s_.data() + start, s_.data() + i_, x);
         if (start == i_ || ec != std::errc{} || p != s_.data() + i_) { i_ = start; return fail("bad value"); }
-        return Value{x};
+        Value v{x};
+        v.real = s_.substr(start, i_ - start).find_first_of(".eE") != std::string_view::npos;
+        return v;
     }
 
     std::expected<std::string, std::string> string() {
@@ -213,9 +216,11 @@ inline std::expected<Value, std::string> parse(std::string_view text) { return P
 
 // A value written back as text the way Python's json.dumps(v, indent=N) writes it -- the records RSC keeps were first
 // written so, and a record regenerated must come out byte for byte: ", " and ": " inside a line, an element a line,
-// [] and {} for empty ones, ASCII only (\uXXXX past it), an integral number without a point.
+// [] and {} for empty ones, ASCII only (\uXXXX past it), an integral number without a point. A negative indent is
+// json.dumps(v) with none: one line, ", " between elements.
 inline void dump(const Value& v, int indent, std::string& out, int level = 0) {
-    const auto pad = [&](int l) { out += '\n'; out.append(std::size_t(l * indent), ' '); };
+    const auto pad = [&](int l) { if (indent >= 0) { out += '\n'; out.append(std::size_t(l * indent), ' '); } };
+    const char* comma = indent < 0 ? ", " : ",";
     const auto text = [&](const std::string& s) {
         static const char* hex = "0123456789abcdef";
         const auto u = [&](unsigned c) { out += "\\u"; for (int sh = 12; sh >= 0; sh -= 4) out += hex[(c >> sh) & 15]; };
@@ -249,15 +254,16 @@ inline void dump(const Value& v, int indent, std::string& out, int level = 0) {
     else if (v.is_number()) {
         const double x = v.number();
         char buf[32];
-        const auto r = x == std::floor(x) && std::abs(x) < 1e15 ? std::to_chars(buf, buf + sizeof buf, static_cast<long long>(x))
-                                                              : std::to_chars(buf, buf + sizeof buf, x);
+        const bool integral = x == std::floor(x) && std::abs(x) < 1e15;
+        const auto r = integral ? std::to_chars(buf, buf + sizeof buf, static_cast<long long>(x)) : std::to_chars(buf, buf + sizeof buf, x);
         out.append(buf, r.ptr);
+        if (integral && v.real) out += ".0";
     } else if (v.is_string()) text(v.string());
     else if (v.is_array()) {
         if (v.array().empty()) { out += "[]"; return; }
         out += '[';
         for (std::size_t i = 0; i < v.array().size(); ++i) {
-            if (i) out += ',';
+            if (i) out += comma;
             pad(level + 1);
             dump(v.array()[i], indent, out, level + 1);
         }
@@ -267,7 +273,7 @@ inline void dump(const Value& v, int indent, std::string& out, int level = 0) {
         if (v.object().empty()) { out += "{}"; return; }
         out += '{';
         for (std::size_t i = 0; i < v.object().size(); ++i) {
-            if (i) out += ',';
+            if (i) out += comma;
             pad(level + 1);
             text(v.object()[i].first);
             out += ": ";

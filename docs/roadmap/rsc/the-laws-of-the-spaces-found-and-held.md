@@ -3,8 +3,7 @@ date: 2026-11-13
 title: The laws of the spaces, found by enumeration with no concept told, and held column by column
 files:
   - rsc/spatium/rsc_laws.cpp
-  - rsc/spatium/rsc_laws.py
-  - rsc/spatium/test_rsc_laws.py
+  - tests/test_law_record.cpp
   - rsc/spatium/laws.json
   - rsc/spatium/laws-report.md
   - rsc/spatium/tasks.json
