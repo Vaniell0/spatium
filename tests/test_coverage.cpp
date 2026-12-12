@@ -61,6 +61,12 @@ TEST_CASE("coverage: gcov JSON read per file, cut to the functions asked", "[rsc
     CHECK(cut.at("common/utils.c").executable == std::set<int>{11});
     CHECK(cut.at("crypto/hash.c").executable.size() == 4);   // a file not named is read whole
     CHECK_THROWS(cov::read_gcov("{not json\n"));
+    // lines as points: a breaker steered by gcov keeps an input by the same rule as one steered by trace-pc
+    cov::Keeper k;
+    CHECK(k.admit(cov::Ran::Ok, cov::points_of(all)).fresh == 4);
+    CHECK(k.admit(cov::Ran::Ok, cov::points_of(cut)).fresh == 0);
+    CHECK(k.admit(cov::Ran::Crashed, std::vector<std::uintptr_t>{cov::point_of("x.c", 1)}).fresh == 0);
+    CHECK(k.points() == 4);
 }
 
 TEST_CASE("coverage: a change's lines against the lines a check ran", "[rsc][coverage]") {

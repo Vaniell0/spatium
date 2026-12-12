@@ -6,6 +6,7 @@
 //   in a forked child, so one that crashes or hangs is a verdict, not the end of the run; the points it reached that
 //   no body before it did come back through a pipe. The project's binary defines the hook and calls `hit`:
 //       extern "C" void __sanitizer_cov_trace_pc() { rsc::coverage::hit(__builtin_return_address(0)); }
+//   `admit` keeps points measured outside the same way (a separate binary read back by gcov, `points_of`).
 // - `read_gcov`: the lines a --coverage build executed, per source file, from `gcov --json-format --stdout`;
 //   a file may be cut to some of its functions (a helper file of which one family counts).
 // - `reach`: a change's lines (`git diff -U0`, the new side) against the lines a check executed. A check that reports
@@ -96,11 +97,18 @@ public:
         close(fd[0]);
         int status = 0;
         waitpid(pid, &status, 0);
-        Outcome o;
-        if (WIFSIGNALED(status)) o.ran = WTERMSIG(status) == SIGALRM ? Ran::Hung : Ran::Crashed;
-        else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) o.ran = Ran::Failed;
-        if (o.ran != Ran::Ok) return o;
-        for (auto pc : pcs) o.fresh += seen_.insert(pc).second;
+        Ran ran = Ran::Ok;
+        if (WIFSIGNALED(status)) ran = WTERMSIG(status) == SIGALRM ? Ran::Hung : Ran::Crashed;
+        else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) ran = Ran::Failed;
+        return admit(ran, pcs);
+    }
+
+    // The same rule for points measured outside: a separate binary run per input and read back by gcov (a point a
+    // file and line, `point_of`), or any other counter. Points of a run that is not Ok are not kept.
+    template<class Points> Outcome admit(Ran ran, const Points& points) {
+        Outcome o{ran, 0};
+        if (ran != Ran::Ok) return o;
+        for (auto p : points) o.fresh += seen_.insert(std::uintptr_t(p)).second;
         return o;
     }
 
@@ -161,6 +169,18 @@ inline std::map<std::string, Lines> read_gcov(std::string_view text,
                 }
         }
     }
+    return out;
+}
+
+// A line of a file as one point for `Keeper::admit`: what a gcov-steered breaker keeps an input by.
+inline std::uintptr_t point_of(const std::string& file, int line) {
+    return std::hash<std::string>{}(file) * 0x9E3779B97F4A7C15ULL ^ std::uintptr_t(line);
+}
+
+inline std::vector<std::uintptr_t> points_of(const std::map<std::string, Lines>& measured) {
+    std::vector<std::uintptr_t> out;
+    for (const auto& [file, L] : measured)
+        for (int l : L.executed) out.push_back(point_of(file, l));
     return out;
 }
 
