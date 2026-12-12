@@ -93,6 +93,11 @@ TEST_CASE("rsc_judge: a move lowers F above, below or at every temperature by th
     const judge::Move fix = judge::move_of({65265.3, 335042, 487.26419}, {66079.4, 338410, 487.26419});
     CHECK(std::isnan(fix.tau_star()));
     CHECK(fix.when() == "no t");
+    // shorter and richer lowers F at every t; longer and poorer at none, whatever the sign of t* says
+    CHECK(judge::Move{-1, 2}.when() == "every t");
+    CHECK(judge::Move{-1, 2}.lowers_at(0));
+    CHECK(judge::Move{1, -2}.when() == "no t");
+    CHECK_FALSE(judge::Move{1, -2}.lowers_at(100));
     // the case it must fail: a move that changes nothing lowers F nowhere
     CHECK_FALSE(judge::Move{}.lowers_at(1));
     CHECK(judge::Move{}.when() == "neutral");

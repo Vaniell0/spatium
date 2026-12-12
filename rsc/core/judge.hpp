@@ -132,18 +132,19 @@ struct Energy {
     double E() const { return K ? L / double(K) : std::numeric_limits<double>::infinity(); }
 };
 
-// What a move does to F = E - t S, at every temperature at once. With dS > 0 the move lowers F where t > t* = dE / dS
-// (a description paid for variety: taken hot, refused cold); with dS < 0 where t < t* (variety given up for a shorter
-// description: taken cold); with dS = 0 at every t if dE < 0 and at none if dE > 0. So the verdict needs no t: t is the
-// schedule's, and t* says at which phase of it the move belongs.
+// What a move does to F = E - t S, at every temperature t >= 0 at once. With dS > 0 the move lowers F where t > t* =
+// dE / dS (a description paid for variety: taken hot, refused cold), and at every t if dE < 0 too (t* < 0: shorter and
+// richer); with dS < 0 where t < t* (variety given up for a shorter description: taken cold), and at none if dE > 0
+// too (t* < 0: longer and poorer); with dS = 0 at every t if dE < 0 and at none if dE > 0. So the verdict needs no t:
+// t is the schedule's, and t* says at which phase of it the move belongs.
 struct Move {
     double dE = 0, dS = 0;
     double tau_star() const { return dS != 0 ? dE / dS : std::numeric_limits<double>::quiet_NaN(); }
     // whether the move lowers F at temperature t (ties lower nothing and are not taken)
     bool lowers_at(double t) const { return dE - t * dS < 0; }
     std::string when() const {
-        if (dS > 0) return "t > t*";
-        if (dS < 0) return "t < t*";
+        if (dS > 0) return dE < 0 ? "every t" : "t > t*";
+        if (dS < 0) return dE > 0 ? "no t" : "t < t*";
         return dE < 0 ? "every t" : dE > 0 ? "no t" : "neutral";
     }
 };
