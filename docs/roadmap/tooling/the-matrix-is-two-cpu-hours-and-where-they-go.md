@@ -2,7 +2,7 @@
 date: 2026-10-08
 title: The matrix is two CPU hours, and where they go
 stage: 1
-files: [scripts/gen_connectivity.py]
+files: [tests/connectivity/gen_connectivity.cpp]
 open:
   - the 24 heaviest cells (three derived spaces over fifty digits, eight probes each) are about a quarter of the CPU and are the only reason one cell takes minutes; held to the nightly run alone they would cut a pull request's matrix by that share, but the double cells of those spaces are graded against the fifty-digit signatures, so a run that skips them needs the committed signatures to grade by
   - the tolerance the derived charts integrate to over fifty digits is far tighter than the L2 check needs (sqrt(eps) times 64); a looser one would shorten those cells, and it is not measured

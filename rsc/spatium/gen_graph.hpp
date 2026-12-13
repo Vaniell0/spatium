@@ -151,7 +151,7 @@ constexpr bool among(std::string_view x, std::initializer_list<std::string_view>
     return false;
 }
 
-// What the matrix ran (scripts/gen_connectivity.py): a dimension is a property of a space, so the families at other
+// What the matrix ran (tests/connectivity/gen_connectivity.cpp): a dimension is a property of a space, so the families at other
 // dimensions run over a native, a reference and a derivative-carrying scalar; the typed surfaces are held against
 // long double instead of Real50. Checked against the cells of tests/connectivity/expected.hpp by gen_graph.
 constexpr bool ran(std::string_view cell, std::string_view scalar) {
