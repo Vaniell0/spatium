@@ -22,6 +22,13 @@ target_include_directories(hyper_laws PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(hyper_laws PRIVATE spatium_sdk)
 target_compile_features(hyper_laws PRIVATE cxx_std_23)
 
+# vector_laws: the laws of the vectors (vector_laws.hpp) on Vec<double, N> and Vec<float, N>, N of 2, 3 and 4;
+# `vector_laws 5 > rsc/spatium/vector-laws.json` records them again after a change that is meant to move them.
+add_executable(vector_laws spatium/vector_laws.cpp)
+target_include_directories(vector_laws PRIVATE ${PROJECT_SOURCE_DIR})
+target_link_libraries(vector_laws PRIVATE spatium_sdk)
+target_compile_features(vector_laws PRIVATE cxx_std_23)
+
 # rsc_laws: the laws of the spaces of the connectivity matrix (rsc_laws.cpp), recorded in rsc/spatium/laws.json.
 add_executable(rsc_laws spatium/rsc_laws.cpp)
 target_include_directories(rsc_laws PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tests/connectivity)
@@ -129,6 +136,8 @@ if(SPATIUM_BUILD_TESTS)
     set_tests_properties(categorical_laws_hold PROPERTIES LABELS rsc)
     add_test(NAME hyper_laws_hold COMMAND hyper_laws hold ${PROJECT_SOURCE_DIR}/rsc/spatium/hyper-laws.json)
     set_tests_properties(hyper_laws_hold PROPERTIES LABELS rsc)
+    add_test(NAME vector_laws_hold COMMAND vector_laws hold ${PROJECT_SOURCE_DIR}/rsc/spatium/vector-laws.json)
+    set_tests_properties(vector_laws_hold PROPERTIES LABELS rsc)
     # tasks.json and laws-report.md are what laws.json gives (and the triage, and the concepts of graph.json)
     add_test(NAME rsc_laws_record_up_to_date COMMAND rsc_laws write ${PROJECT_SOURCE_DIR} --check)
     set_tests_properties(rsc_laws_record_up_to_date PROPERTIES LABELS rsc)
