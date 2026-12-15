@@ -976,7 +976,8 @@ int laws_delta(const char* record, const char* root, const char* rev, bool verif
     using clock = std::chrono::steady_clock;
     const auto t0 = clock::now();
     const std::vector<std::string> reached = laws::changed_spaces(root, rev);
-    const auto d = changes_in(reached, record);
+    // a change that reaches no space is asked of none: an empty list would mean every space
+    const std::vector<std::string> d = reached.empty() ? std::vector<std::string>{} : changes_in(reached, record);
     const double d_s = std::chrono::duration<double>(clock::now() - t0).count();
     int code = 0;
     double f_s = 0;
