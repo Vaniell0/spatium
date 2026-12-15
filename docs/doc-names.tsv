@@ -255,3 +255,6 @@ stale	docs/roadmap/tooling/README.md	test_block_c_close.cpp
 stale	docs/roadmap/tooling/README.md	test_block_d_start.cpp
 stale	docs/roadmap/views/small-details-the-owner-named.md	keys.ts
 law_map.py	a tool of another project (rsc-sqlite/tools), named where the core law_map.hpp comes from
+N12connectivity4ProdINS_2S2ENS_2H2EEE	the mangled name of a space's type, read off typeid and quoted to show why it is not a substring of the symbol below (roadmap: the-reach-by-functions)
+_ZN4laws4ImplIN12connectivity4ProdINS1_2S2ENS1_2H2EEEE5stageEv	the mangled symbol of the space's Impl as the -O0 IR spells it, quoted beside the type's own name (roadmap: the-reach-by-functions)
+S1_	the Itanium mangling's substitution for the enclosing scope, quoted to show where the two spellings part (roadmap: the-reach-by-functions)
