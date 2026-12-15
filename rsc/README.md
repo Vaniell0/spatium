@@ -265,9 +265,10 @@ filesystem's tools line closes; each line is a measurement with its tree behind 
   the project tried tolerates every exit code but two, so a sanitizer that recovers passes its job.
 - Build options are a space, the same kind of measurement as a block size or a check mode: a finding that lives
   only under one provider of an optional library is a measurement of that axis.
-- The first laws outside the spaces (2026-12-15): one signature over the complex numbers, the quaternions and the
-  octonions (`rsc/spatium/hyper_laws.hpp`), 1 529 laws, of which the commutativity of the product holds on the complex
-  numbers alone and its associativity on the complex numbers and the quaternions, so a domain is read off the record.
+- The first laws outside the spaces (2026-12-15): one signature over the complex numbers, the quaternions, the
+  octonions and the dual numbers (`rsc/spatium/hyper_laws.hpp`), 1 762 laws, of which the commutativity of the product
+  holds everywhere but the quaternions and the octonions, its associativity everywhere but the octonions, and
+  `i*i = 0` on the dual numbers alone, so a domain is read off the record.
 - What Spatium asks of its own engine, set 2026-12-14: nothing in Python drives the compiler or checks the tree;
   the laws reach every line of the library's host code, and the device code through the programs lowered from the
   IR, each checked against the hand-written shader it replaces until that file is deleted.

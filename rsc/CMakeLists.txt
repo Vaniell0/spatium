@@ -15,8 +15,8 @@ target_include_directories(categorical_laws PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(categorical_laws PRIVATE spatium_sdk)
 target_compile_features(categorical_laws PRIVATE cxx_std_23)
 
-# hyper_laws: the laws of the hypercomplex algebras (hyper_laws.hpp) on the complex numbers, the quaternions and
-# the octonions; `hyper_laws 4 > rsc/spatium/hyper-laws.json` records them again after a change that is meant to move them.
+# hyper_laws: the laws of the hypercomplex algebras (hyper_laws.hpp) on the complex numbers, the quaternions,
+# the octonions and the dual numbers; `hyper_laws 5 > rsc/spatium/hyper-laws.json` records them again after a change that is meant to move them.
 add_executable(hyper_laws spatium/hyper_laws.cpp)
 target_include_directories(hyper_laws PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(hyper_laws PRIVATE spatium_sdk)

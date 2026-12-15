@@ -7,7 +7,9 @@
 //   Ops     a+b  a*b  neg(a)  conj(a)  |a|^2 -> R  re(a) -> R  r*a  r+s  r*s   and the constants 0, 1, i
 //   Spaces  complex, quaternion, octonion, in double: the same functions over each. A law one algebra breaks and its
 //           neighbours keep is a domain (the product commutes on the complex numbers only, associates on the
-//           quaternions too, and is flexible on all three); a law that breaks on one alone is a task.
+//           quaternions too, and is flexible on all three); a law that breaks on one alone is a task. The dual
+//           numbers (algebra/dual.hpp, eps squared is zero) are a fourth space without the conjugation and the
+//           squared norm: a term with either is undefined there, and both are reported as missing.
 //   Tuples  (a, b, c, d, r, s): drawn, then moved by a breaker (equal elements, zero, unit norm, large, small, pure
 //           imaginary) so a law that holds only in general position does not survive.
 #pragma once
@@ -15,6 +17,7 @@
 #include "../core/law_engine.hpp"
 
 #include <spatium/algebra/complex.hpp>
+#include <spatium/algebra/dual.hpp>
 #include <spatium/algebra/octonion.hpp>
 #include <spatium/algebra/quaternion.hpp>
 
@@ -62,6 +65,8 @@ struct Lane final : laws::Space<Sig> {
     std::vector<std::vector<std::vector<T>>> vals, staged_vals;
 
     static A zero() { return A{} * T(0); }
+    // whether this algebra conjugates its elements (and so has a squared norm)
+    static constexpr bool conjugates = requires(const A& a) { a.conjugate(); };
     static A unit_i() {
         if constexpr (std::is_same_v<A, spatium::Quaternion<double>>) return {T(0), T(1), T(0), T(0)};
         else if constexpr (std::is_same_v<A, spatium::Octonion<double>>) return {spatium::Quaternion<double>{T(0), T(1), T(0), T(0)}, spatium::Quaternion<double>{T(0), T(0), T(0), T(0)}};
@@ -73,12 +78,14 @@ struct Lane final : laws::Space<Sig> {
         else return a.norm_squared();
     }
     static T real(const A& a) {
-        if constexpr (std::is_same_v<A, spatium::Complex<double>>) return a.re;
+        if constexpr (std::is_same_v<A, spatium::Dual<double>>) return a.value;
+        else if constexpr (std::is_same_v<A, spatium::Complex<double>>) return a.re;
         else if constexpr (std::is_same_v<A, spatium::Quaternion<double>>) return a.w;
         else return a.real();
     }
     static std::vector<T> coords(const A& a) {
-        if constexpr (std::is_same_v<A, spatium::Complex<double>>) return {a.re, a.im};
+        if constexpr (std::is_same_v<A, spatium::Dual<double>>) return {a.value, a.deriv};
+        else if constexpr (std::is_same_v<A, spatium::Complex<double>>) return {a.re, a.im};
         else if constexpr (std::is_same_v<A, spatium::Quaternion<double>>) return {a.w, a.x, a.y, a.z};
         else {
             auto v = a.to_vec8();
@@ -87,7 +94,7 @@ struct Lane final : laws::Space<Sig> {
     }
     static std::vector<T> imag(const A& a) { auto c = coords(a); c.erase(c.begin()); return c; }
     static A of_imag(const std::vector<T>& v) {
-        if constexpr (std::is_same_v<A, spatium::Complex<double>>) return {T(0), v[0]};
+        if constexpr (std::is_same_v<A, spatium::Complex<double>> || std::is_same_v<A, spatium::Dual<double>>) return {T(0), v[0]};
         else if constexpr (std::is_same_v<A, spatium::Quaternion<double>>) return {T(0), v[0], v[1], v[2]};
         else return {spatium::Quaternion<double>{T(0), v[0], v[1], v[2]}, spatium::Quaternion<double>{v[3], v[4], v[5], v[6]}};
     }
@@ -112,7 +119,7 @@ struct Lane final : laws::Space<Sig> {
                 switch ((t - K_WIDE) / GROUP) {
                 case 0: a[1] = a[0]; a[3] = a[2]; r[1] = r[0]; break;                        // equal elements
                 case 1: a[0] = zero(); a[2] = zero(); r[0] = 0; break;                        // zero
-                case 2: for (auto& e : a) e = e * T(1 / std::sqrt(nsq(e))); break;                 // unit norm
+                case 2: if constexpr (conjugates) for (auto& e : a) e = e * T(1 / std::sqrt(nsq(e))); break;   // unit norm
                 case 3: for (auto& e : a) e = e * T(30); r[0] *= 100; break;                   // large
                 case 4: for (auto& e : a) e = e * T(1e-3); r[1] *= 1e-3; break;                // small
                 default: for (auto& e : a) e = of_imag(imag(e)); break;                        // pure imaginary
@@ -141,8 +148,12 @@ struct Lane final : laws::Space<Sig> {
             case Op::ConstR: o = {t.k}; break;
             case Op::UnitI: o = coords(unit_i()); break;
             case Op::Neg: o = coords(un(of(v(t.a, x)))); break;
-            case Op::Conj: o = coords(conj(of(v(t.a, x)))); break;
-            case Op::Nsq: o = {nsq(of(v(t.a, x)))}; break;
+            case Op::Conj:
+                if constexpr (conjugates) o = coords(conj(of(v(t.a, x))));
+                break;
+            case Op::Nsq:
+                if constexpr (conjugates) o = {nsq(of(v(t.a, x)))};
+                break;
             case Op::Re: o = {real(of(v(t.a, x)))}; break;
             case Op::Add: o = coords(of(v(t.a, x)) + of(v(t.b, x))); break;
             case Op::Mul: o = coords(of(v(t.a, x)) * of(v(t.b, x))); break;
@@ -159,7 +170,7 @@ struct Lane final : laws::Space<Sig> {
     }
     // The element a value spells.
     static A of(const Val& c) {
-        if constexpr (std::is_same_v<A, spatium::Complex<double>>) return {c[0], c[1]};
+        if constexpr (std::is_same_v<A, spatium::Complex<double>> || std::is_same_v<A, spatium::Dual<double>>) return {c[0], c[1]};
         else if constexpr (std::is_same_v<A, spatium::Quaternion<double>>) return {c[0], c[1], c[2], c[3]};
         else return {spatium::Quaternion<double>{c[0], c[1], c[2], c[3]}, spatium::Quaternion<double>{c[4], c[5], c[6], c[7]}};
     }
@@ -170,6 +181,10 @@ struct Lane final : laws::Space<Sig> {
     }
     void accept(std::size_t i) override { vals.push_back(std::move(staged_vals[i])); pool.push_back(std::move(staged[i])); }
     void clear_stage() override { staged_vals.clear(); staged.clear(); }
+    std::vector<std::string> missing() const override {
+        if constexpr (conjugates) return {};
+        else return {"conj", "nsq"};
+    }
 };
 
 // The operations with their sort and arity, for reading a law back.
@@ -236,15 +251,16 @@ inline std::vector<Term> level(const World& w, int size) {
     return out;
 }
 
-// The spaces, a column of the record each; `only` keeps the named ones (none: all three).
+// The spaces, a column of the record each; `only` keeps the named ones (none: all four).
 inline void spaces(World& w, const std::vector<std::string>& only = {}) {
     w.spaces.push_back(std::make_unique<Lane<spatium::Complex<double>>>("complex"));
     w.spaces.push_back(std::make_unique<Lane<spatium::Quaternion<double>>>("quaternion"));
     w.spaces.push_back(std::make_unique<Lane<spatium::Octonion<double>>>("octonion"));
+    w.spaces.push_back(std::make_unique<Lane<spatium::Dual<double>>>("dual"));
     w.key_spaces = {0};
     if (only.empty()) return;
     std::erase_if(w.spaces, [&](const auto& s) { return std::find(only.begin(), only.end(), s->name) == only.end(); });
-    if (w.spaces.size() != only.size()) throw std::invalid_argument("a space named is not one of complex, quaternion, octonion");
+    if (w.spaces.size() != only.size()) throw std::invalid_argument("a space named is not one of complex, quaternion, octonion, dual");
     w.key_spaces.clear();
 }
 

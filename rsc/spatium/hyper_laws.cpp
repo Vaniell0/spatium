@@ -2,7 +2,7 @@
 //
 //   hyper_laws [max size]                 discover: print the laws as JSON, progress on stderr
 //   hyper_laws check [space ...]          laws on stdin (id, lhs, rel, rhs in prefix form, tab-separated),
-//                                         evaluated on those spaces alone (complex quaternion octonion; none: all)
+//                                         evaluated on those spaces alone (complex quaternion octonion dual; none: all)
 //   hyper_laws hold FILE [space ...]      the laws FILE recorded, again; fails on any change of where one holds
 #include "hyper_laws.hpp"
 
