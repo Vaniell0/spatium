@@ -988,7 +988,8 @@ std::set<std::string> functions_reach(const std::string& ir, const std::filesyst
         for (const auto& [name, f] : g.fns) {
             if (!f.file.empty() && f.file.size() >= file.size() && f.file.compare(f.file.size() - file.size(), file.size(), file) == 0)
                 for (int l : lines)
-                    if (f.lines.count(l)) { hit.insert(name); claimed.insert(l); }
+                    // a function's signature line is its own too: no instruction names it
+                    if (f.lines.count(l) || l == f.line) { hit.insert(name); claimed.insert(l); }
         }
         if (claimed.size() == lines.size()) continue;
         std::ifstream src(root / file);
