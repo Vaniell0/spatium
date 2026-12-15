@@ -1,7 +1,7 @@
 ---
 date: 2026-10-20
 title: The library as a typed graph
-files: [rsc/core/graph.hpp, rsc/spatium/gen_graph.cpp, rsc/spatium/graph.json, rsc/spatium/rsc_route.cpp, tests/test_rsc_graph.cpp, scripts/ci_changes.py]
+files: [rsc/core/graph.hpp, rsc/spatium/gen_graph.cpp, rsc/spatium/graph.json, rsc/spatium/rsc_route.cpp, tests/test_rsc_graph.cpp, scripts/ci_changes.cpp]
 open:
   - `find` over the graph (a chain of operations to a goal, with a sample or a residual as the target) and `witness` are not written; `routes` only lists the ways to one quantity on one type
   - the model that reads the graph, and the store for its weights, do not exist

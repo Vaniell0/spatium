@@ -1,0 +1,28 @@
+# The compiler cache of one build job, listed after its toolchain is installed and before it configures. The job passes
+# -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache to its cmake calls (naming the cache inside
+# CC is not enough: cmake 3.31 under Nix took "ccache g++" as the compiler ccache alone, and nothing was cached);
+# the job also passes -DCMAKE_CXX_SCAN_FOR_MODULES=OFF: cmake 4 with GCC 15 puts -fmodules-ts on every compile line
+# while scanning, and ccache will not cache a call that carries it. The store is restored from the job's newest earlier
+# run and saved under this commit. Not for the C++23 modules build: ccache 4.9, which ubuntu-24.04 ships, does
+# not cache modules reliably, and that job is not on every pull request.
+name: compiler cache
+description: ccache configured, its store restored from the Actions cache and saved under this commit
+runs:
+  using: composite
+  steps:
+    - name: Set the store
+      shell: bash
+      run: |
+        ccache --version | head -1
+        ccache -M 2G > /dev/null
+        ccache -o compiler_check=content > /dev/null
+    - name: Restore the store
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ccache-${{ github.job }}-${{ runner.os }}-${{ matrix.cxx || 'default' }}-${{ github.sha }}
+        restore-keys: ccache-${{ github.job }}-${{ runner.os }}-${{ matrix.cxx || 'default' }}-
+    - name: What the store gave
+      if: always()
+      shell: bash
+      run: ccache -s | grep -E 'Hits|Misses|Cache size|cacheable' || true
