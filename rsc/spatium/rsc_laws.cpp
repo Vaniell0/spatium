@@ -403,25 +403,32 @@ bool space_ops(const std::string& t) {
            t.find("d(") != std::string::npos || t.find("g_") != std::string::npos;
 }
 
-// Each space's implementation type as the IR names it: `Impl<the type>` is what the -O0 IR spells, so a function
-// reached from a changed line is a space's when its name carries this.
+// The matrix's spaces, named once by their types: `Impl<the type>` is what the -O0 IR spells, so a function reached
+// from a changed line is a space's when its name carries that. The world is built from the same list.
+const std::vector<std::string> space_names = {"E1", "E3", "E4", "S1", "S2", "S3", "S7", "H1", "H2", "H4", "S2xE1", "SPD2-logE",
+    "SPD2-affine", "Torus-chart", "Torus-typed", "Sphere-implicit", "Sphere-implicit-typed", "S2-derived", "H2-derived",
+    "Cylinder-ADL", "S2xH2", "H2xE3", "S2xS2", "SPD2-affinexS2", "CylinderxE3"};
 std::map<std::string, std::string> space_type;
-
-template<class... Spcs> void add_spaces(World& w, const std::vector<std::string>& names) {
-    std::size_t i = 0;
-    ((space_type[names[i]] = typeid(Spcs).name(), w.spaces.push_back(std::make_unique<Impl<Spcs>>(names[i])), ++i), ...);
-}
+template<class... Spcs> struct Spaces {
+    static void name() {
+        std::size_t i = 0;
+        ((space_type[space_names[i++]] = typeid(Spcs).name()), ...);
+    }
+    static void add(World& w) {
+        std::size_t i = 0;
+        (w.spaces.push_back(std::make_unique<Impl<Spcs>>(space_names[i++])), ...);
+    }
+};
+using AllSpaces = Spaces<connectivity::E1, connectivity::E3, connectivity::E4, connectivity::S1, connectivity::S2,
+                         connectivity::S3, connectivity::S7, connectivity::H1, connectivity::H2, connectivity::H4,
+                         connectivity::S2xE1, connectivity::SPDLogE, connectivity::SPDAff, connectivity::TorusChart,
+                         connectivity::TorusTyped, connectivity::SphereLevelSet, connectivity::SphereLevelSetTyped,
+                         connectivity::S2Derived, connectivity::H2Derived, connectivity::CylinderADL, connectivity::S2xH2,
+                         connectivity::H2xE3, connectivity::S2xS2, connectivity::SPDAffxS2, connectivity::CylxE3>;
 
 void all_spaces(World& w) {
-    add_spaces<connectivity::E1, connectivity::E3, connectivity::E4, connectivity::S1, connectivity::S2,
-               connectivity::S3, connectivity::S7, connectivity::H1, connectivity::H2, connectivity::H4,
-               connectivity::S2xE1, connectivity::SPDLogE, connectivity::SPDAff, connectivity::TorusChart,
-               connectivity::TorusTyped, connectivity::SphereLevelSet, connectivity::SphereLevelSetTyped,
-               connectivity::S2Derived, connectivity::H2Derived, connectivity::CylinderADL, connectivity::S2xH2,
-               connectivity::H2xE3, connectivity::S2xS2, connectivity::SPDAffxS2, connectivity::CylxE3>(
-        w, {"E1", "E3", "E4", "S1", "S2", "S3", "S7", "H1", "H2", "H4", "S2xE1", "SPD2-logE", "SPD2-affine",
-            "Torus-chart", "Torus-typed", "Sphere-implicit", "Sphere-implicit-typed", "S2-derived", "H2-derived",
-            "Cylinder-ADL", "S2xH2", "H2xE3", "S2xS2", "SPD2-affinexS2", "CylinderxE3"});
+    AllSpaces::name();
+    AllSpaces::add(w);
     w.key_spaces = {1, 4, 8, 12, 20};   // E3, S2, H2, SPD2-affine, S2xH2: closed forms
 }
 
@@ -1004,6 +1011,7 @@ std::set<std::string> functions_reach(const std::string& ir, const std::filesyst
         }
     }
     const std::set<std::string> reach = g.reaching(hit);
+    if (space_type.empty()) AllSpaces::name();
     std::set<std::string> out;
     for (const auto& name : reach)
         for (const auto& [space, type] : space_type)
