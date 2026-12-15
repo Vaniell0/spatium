@@ -38,6 +38,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <cctype>
+#include <chrono>
 #include <set>
 #include <filesystem>
 #include <bit>
@@ -949,11 +951,74 @@ int hunt(const std::string& record, const std::string& name, int budget, const s
     return h.breaks.empty() ? 0 : 1;
 }
 
+// The changes of the recorded laws on the spaces named, as data: a line a change (`space: lhs = rhs what`), none
+// when the record still holds there. The columns a change reaches, asked again.
+std::vector<std::string> changes_in(const std::vector<std::string>& only, const char* record) {
+    laws::World w;
+    w.tol = TOL;
+    laws::all_spaces(w);
+    if (!only.empty())
+        std::erase_if(w.spaces, [&](const auto& s) { return std::find(only.begin(), only.end(), s->name) == only.end(); });
+    if (!only.empty() && w.spaces.size() != only.size())
+        throw std::runtime_error("rsc_laws delta: a space named is not one of the matrix's");
+    w.key_spaces.clear();
+    laws::atoms(w, false);
+    const auto read = laws::reader(w);
+    return rsc::laws::changes(w, rsc::laws::read_record(record), read);
+}
+
+// rsc_laws delta laws.json ROOT REV [--verify]
+//   The laws changed since REV, asked only of the spaces the change reaches (the include closure of their headers, as
+//   `changed` names them): the delta of one change, as JSON. With --verify the same laws are asked of every space too,
+//   and the two are compared: a space the change does not reach whose laws moved means the reach is wrong. Prints
+//   the seconds of each, and fails on a difference.
+int laws_delta(const char* record, const char* root, const char* rev, bool verify) {
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    const std::vector<std::string> reached = laws::changed_spaces(root, rev);
+    const auto d = changes_in(reached, record);
+    const double d_s = std::chrono::duration<double>(clock::now() - t0).count();
+    int code = 0;
+    double f_s = 0;
+    std::size_t n_all = 0;
+    const std::size_t n_spaces = rsc::laws::read_record(record).spaces.size();
+    std::vector<std::string> missed;
+    if (verify) {
+        const auto t1 = clock::now();
+        const std::vector<std::string> all = changes_in({}, record);
+        f_s = std::chrono::duration<double>(clock::now() - t1).count();
+        n_all = all.size();
+        const std::set<std::string> dd(d.begin(), d.end());
+        for (const auto& c : all)
+            if (!dd.contains(c)) missed.push_back(c);
+        code = d.size() != all.size() || !missed.empty();
+    }
+    const auto str = [](const std::string& x) { return rsc::laws::json_string(x); };
+    std::printf("{\"rev\": %s, \"spaces\": %zu, \"reached\": [", str(rev).c_str(), n_spaces);
+    for (std::size_t i = 0; i < reached.size(); ++i) std::printf("%s%s", i ? ", " : "", str(reached[i]).c_str());
+    std::printf("], \"changes\": [");
+    for (std::size_t i = 0; i < d.size(); ++i) std::printf("%s%s", i ? ", " : "", str(d[i]).c_str());
+    std::printf("]");
+    if (verify) {
+        std::sort(missed.begin(), missed.end());
+        std::printf(", \"seconds\": {\"delta\": %.2f, \"full\": %.2f}, \"full_changes\": %zu, \"reach_missed\": [", d_s, f_s, n_all);
+        for (std::size_t i = 0; i < missed.size(); ++i) std::printf("%s%s", i ? ", " : "", str(missed[i]).c_str());
+        std::printf("]");
+    }
+    std::printf("}\n");
+    if (verify)
+        std::fprintf(stderr, "delta: %zu of %zu spaces reached, %zu changes in %.1f s; every space: %zu changes in %.1f s; %zu where the reach does not go\n",
+                     reached.size(), n_spaces, d.size(), d_s, n_all, f_s, missed.size());
+    return code;
+}
+
 }  // namespace laws
 
 // rsc_laws discover ROOT [max size]   enumerate (7 by default), write laws.json, tasks.json, laws-report.md under ROOT
 // rsc_laws write ROOT [--check]       the last two again from laws.json (a triage changed); --check fails where any differs
 // rsc_laws changed ROOT REV           the spaces a change since REV reaches, a line each
+// rsc_laws delta laws.json ROOT REV [--verify]   the changes since REV asked of the reached spaces only, as JSON;
+//                                --verify asks every space too and fails where the two differ
 // rsc_laws [max size]            discover: enumerate, print the laws as JSON
 // rsc_laws check space...        check: laws on stdin, evaluated on those spaces alone
 // rsc_laws hold laws.json [space...]   the recorded laws again, on those spaces (all if none); fails on any change
@@ -973,6 +1038,8 @@ int main(int argc, char** argv) {
         if (argc > 2 && std::string(argv[1]) == "write")
             return laws::write_record(laws::parse_file(std::filesystem::path(argv[2]) / "rsc/spatium/laws.json"), argv[2],
                                       argc > 3 && std::string(argv[3]) == "--check");
+        if (argc > 4 && std::string(argv[1]) == "delta")
+            return laws::laws_delta(argv[2], argv[3], argv[4], argc > 5 && std::string(argv[5]) == "--verify");
         if (argc > 3 && std::string(argv[1]) == "changed") {
             for (const auto& s : laws::changed_spaces(argv[2], argv[3])) std::printf("%s\n", s.c_str());
             return 0;
@@ -987,6 +1054,12 @@ int main(int argc, char** argv) {
         for (auto& s : w.spaces)
             for (auto& m : s->missing()) std::printf("%s\t%s\n", s->name.c_str(), m.c_str());
         return 0;
+    }
+    // The bare form is `rsc_laws [max size] [derivations.jsonl]`: a size, or a number at least. Any other word was
+    // taken for a size of 0 and its argument for the derivations file, which it then wrote over (laws.json, once).
+    if (argc > 1 && !std::isdigit(static_cast<unsigned char>(argv[1][0]))) {
+        std::fprintf(stderr, "rsc_laws: unknown command %s; the bare form is a size\n", argv[1]);
+        return 2;
     }
     return laws::run(argc > 1 ? std::atoi(argv[1]) : 6, argc > 2 ? argv[2] : nullptr);
 }
