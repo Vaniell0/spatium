@@ -17,13 +17,13 @@ int main(int argc, char** argv) try {
     if (argc > 2 && !std::strcmp(argv[1], "hold")) {
         spaces(w, std::vector<std::string>(argv + 3, argv + argc));
         atoms(w, false);
-        Reader read(w);
+        Reader read(w, OPS);
         return rsc::laws::hold(w, argv[2], [&](const std::string& side) { return read(side); });
     }
     if (argc > 1 && !std::strcmp(argv[1], "check")) {
         spaces(w, std::vector<std::string>(argv + 2, argv + argc));
         atoms(w, false);
-        Reader read(w);
+        Reader read(w, OPS);
         return rsc::laws::check(w, [&](const std::string& side) { return read(side); });
     }
     int max_size = 4;

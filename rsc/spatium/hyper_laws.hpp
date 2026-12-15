@@ -173,7 +173,7 @@ struct Lane final : laws::Space<Sig> {
 };
 
 // The operations with their sort and arity, for reading a law back.
-inline const std::map<std::string, std::tuple<Op, Sort, std::size_t>> OPS = {
+inline const laws::FormReader<Sig>::Ops OPS = {
     {"+", {Op::Add, Sort::A, 2}},      {"*", {Op::Mul, Sort::A, 2}},       {"neg", {Op::Neg, Sort::A, 1}},
     {"conj", {Op::Conj, Sort::A, 1}},  {"nsq", {Op::Nsq, Sort::R, 1}},     {"re", {Op::Re, Sort::R, 1}},
     {"scale", {Op::Scale, Sort::A, 2}}, {"r+", {Op::RAdd, Sort::R, 2}},    {"r*", {Op::RMul, Sort::R, 2}}};
@@ -262,52 +262,6 @@ inline void atoms(World& w, bool merge) {
     w.add(first, merge);
 }
 
-// A side of a law in prefix form, read into the world's pool (once per form) and its index returned.
-class Reader {
-public:
-    explicit Reader(World& w) : w_(w) {
-        for (int i = 0; i < int(w.pool.size()); ++i) known_[w.pool[std::size_t(i)].sexp] = i;
-    }
-    int operator()(const std::string& side) { std::size_t at = 0; return read(side, at); }
-
-private:
-    World& w_;
-    std::map<std::string, int> known_;
-
-    int read(const std::string& src, std::size_t& at) {
-        while (at < src.size() && src[at] == ' ') ++at;
-        const std::size_t start = at;
-        if (at >= src.size()) throw std::runtime_error("a side ends early: " + src);
-        if (src[at] != '(') {
-            while (at < src.size() && src[at] != ' ' && src[at] != ')') ++at;
-            const auto it = known_.find(src.substr(start, at - start));
-            if (it == known_.end()) throw std::runtime_error("unknown atom " + src.substr(start, at - start));
-            return it->second;
-        }
-        std::size_t e = ++at;
-        while (e < src.size() && src[e] != ' ' && src[e] != ')') ++e;
-        const std::string op = src.substr(at, e - at);
-        at = e;
-        std::vector<int> args;
-        for (;;) {
-            while (at < src.size() && src[at] == ' ') ++at;
-            if (at >= src.size()) throw std::runtime_error("unclosed form in " + src);
-            if (src[at] == ')') { ++at; break; }
-            args.push_back(read(src, at));
-        }
-        const std::string form = src.substr(start, at - start);
-        if (const auto it = known_.find(form); it != known_.end()) return it->second;
-        const auto it = OPS.find(op);
-        if (it == OPS.end()) throw std::runtime_error("unknown operation " + op);
-        const auto [o, sort, arity] = it->second;
-        if (args.size() != arity) throw std::runtime_error(op + " takes " + std::to_string(arity) + " arguments: " + form);
-        Term t{};
-        t.op = o, t.sort = sort;
-        t.text = t.sexp = form;
-        t.a = args[0], t.b = arity > 1 ? args[1] : -1;
-        w_.add({t}, false);
-        return known_[form] = int(w_.pool.size()) - 1;
-    }
-};
+using Reader = laws::FormReader<Sig>;
 
 }  // namespace rsc::hyper

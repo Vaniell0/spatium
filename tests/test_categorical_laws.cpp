@@ -15,7 +15,7 @@ using namespace rsc::categorical;
 namespace {
 
 rsc::laws::Verdict judge(World& w, const std::string& lhs, const std::string& rel, const std::string& rhs) {
-    Reader read(w);
+    Reader read(w, OPS);
     const int a = read(lhs), b = read(rhs);
     return rsc::laws::verdict(w, a, rel, b);
 }
@@ -68,7 +68,7 @@ TEST_CASE("categorical laws: a law is read on the lanes asked, and a bad one ref
     lanes(w, true, {"interval"});
     atoms(w, false);
     CHECK(judge(w, "(bc p p)", "=", "1").hold == "1");
-    Reader read(w);
+    Reader read(w, OPS);
     CHECK_THROWS_AS(read("(kl p q)"), std::runtime_error);
     CHECK_THROWS_AS(read("(bc p)"), std::runtime_error);
     CHECK_THROWS_AS(read("(bc p q"), std::runtime_error);
