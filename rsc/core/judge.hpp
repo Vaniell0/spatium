@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <regex>
 #include <set>
@@ -165,6 +166,82 @@ inline const json::Value* step_of(const json::Value& verdict, const std::string&
     for (const auto& s : verdict.get("steps")->array())
         if (s.get("step")->string() == name) return &s;
     return nullptr;
+}
+
+// ── the loop: its steps as data ──────────────────────────────────────────────
+// A step is a name, whether it can refuse a move, and what it does; the loop runs them in the order they were given,
+// stops at the first mandatory step that fails, and reports every step it ran with its seconds. A report-only step
+// (size, energy) never refuses and never stops the loop. The order is the project's -- cheap refusals first, the laws
+// only on what a change reaches, the energy only on a move that passed -- and so are the bodies: the loop knows nothing
+// of a build, a suite or a library.
+struct Result {
+    bool ok = true;
+    json::Value seen;
+};
+
+struct Step {
+    std::string name;
+    bool mandatory = true;
+    std::function<Result()> body;
+};
+
+struct Ran {
+    std::string name;
+    bool ok = true, mandatory = true;
+    json::Value seen;
+    double seconds = 0;
+};
+
+struct Loop {
+    std::vector<Ran> ran;
+    bool stopped = false;   // a mandatory step failed: the steps after it did not run
+
+    // Every mandatory step ran and passed.
+    bool accept() const {
+        if (stopped) return false;
+        for (const auto& r : ran)
+            if (r.mandatory && !r.ok) return false;
+        return true;
+    }
+    // The first step that refused, with what it saw; "every step passed" otherwise.
+    std::string reason() const {
+        for (const auto& r : ran)
+            if (r.mandatory && !r.ok) return r.name + ": " + (r.seen.is_string() ? r.seen.string() : json::dump(r.seen, -1));
+        return stopped ? "stopped" : "every step passed";
+    }
+    double seconds() const {
+        double s = 0;
+        for (const auto& r : ran) s += r.seconds;
+        return s;
+    }
+    json::Value steps() const {
+        json::Array a;
+        for (const auto& r : ran)
+            a.push_back({json::Object{{"step", {r.name}}, {"ok", {r.ok}}, {"mandatory", {r.mandatory}}, {"seen", r.seen},
+                                      {"seconds", {std::round(r.seconds * 10) / 10}}}});
+        return {std::move(a)};
+    }
+};
+
+inline Loop run_steps(const std::vector<Step>& steps) {
+    using clock = std::chrono::steady_clock;
+    Loop loop;
+    for (const auto& s : steps) {
+        const auto t = clock::now();
+        Result r;
+        try {
+            r = s.body();
+        } catch (const std::exception& e) {
+            r = {false, {std::string("threw: ") + e.what()}};
+        }
+        loop.ran.push_back({s.name, r.ok, s.mandatory, std::move(r.seen),
+                            std::chrono::duration<double>(clock::now() - t).count()});
+        if (s.mandatory && !r.ok) {
+            loop.stopped = true;
+            break;
+        }
+    }
+    return loop;
 }
 
 // One row of the game's ledger from a verdict: what was judged, on what, by whom, what it said, what it cost.
