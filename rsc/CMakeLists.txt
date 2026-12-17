@@ -79,8 +79,15 @@ if(SPATIUM_BOOST)
     endforeach()
     # the build list of gen_graph is clang's -O0 IR (`RSC_IR_CXX`, or the clang++ configure finds); another compiler
     # writes no LLVM IR. Without one the check still asks for `--build`, and says what is missing.
-    find_program(SPATIUM_CLANG_CXX NAMES clang++ clang++-21 clang++-20 clang++-19 clang++-18 clang++-17
-                 HINTS ENV RSC_IR_CXX)
+    # RSC_IR_CXX is a path to the compiler, not a directory: HINTS takes its directory, NAMES its name
+    set(_ir_dir "")
+    set(_ir_name "")
+    if(DEFINED ENV{RSC_IR_CXX} AND NOT "$ENV{RSC_IR_CXX}" STREQUAL "")
+        get_filename_component(_ir_dir "$ENV{RSC_IR_CXX}" DIRECTORY)
+        get_filename_component(_ir_name "$ENV{RSC_IR_CXX}" NAME)
+    endif()
+    find_program(SPATIUM_CLANG_CXX NAMES ${_ir_name} clang++ clang++-21 clang++-20 clang++-19 clang++-18 clang++-17
+                 HINTS ${_ir_dir})
     if(SPATIUM_CLANG_CXX)
         target_compile_definitions(gen_graph PRIVATE RSC_IR_CXX_DEFAULT="${SPATIUM_CLANG_CXX}")
     endif()

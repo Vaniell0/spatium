@@ -160,6 +160,9 @@
               export CCACHE_DIR="''${CCACHE_DIR:-$HOME/.cache/ccache}"
               export CMAKE_C_COMPILER_LAUNCHER=ccache
               export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+              # the -O0 IR the law map reads is clang's; the build itself stays on gcc, so clang is
+              # named here rather than put on PATH
+              export RSC_IR_CXX="''${RSC_IR_CXX:-${pkgs.clang}/bin/clang++}"
             '' + nixpkgs.lib.optionalString p.isLinux ''
               export VK_LAYER_PATH="${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d"
             '';
