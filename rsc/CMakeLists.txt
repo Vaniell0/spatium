@@ -7,6 +7,12 @@ target_compile_features(rsc_route PRIVATE cxx_std_23)
 target_compile_definitions(rsc_route PRIVATE
     RSC_GRAPH_JSON="${PROJECT_SOURCE_DIR}/rsc/spatium/graph.json")
 
+# rsc_spaces: the spaces a build instantiates, read off its -O0 IR (spatium/space_map.hpp), against the hand table of
+# gen_graph.hpp. Not part of ALL: build it by name (`ninja -C build rsc_spaces`); rsc/core only, no library linked.
+add_executable(rsc_spaces EXCLUDE_FROM_ALL spatium/rsc_spaces.cpp)
+target_include_directories(rsc_spaces PRIVATE ${PROJECT_SOURCE_DIR})
+target_compile_features(rsc_spaces PRIVATE cxx_std_23)
+
 # categorical_laws: the laws of the distributions sized at run time (spaces/categorical.hpp), found and checked by
 # rsc/core/law_engine.hpp in double, float and Interval; `categorical_laws 7 > rsc/spatium/categorical-laws.json`
 # records them again after a change that is meant to move them.

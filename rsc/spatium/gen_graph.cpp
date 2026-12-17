@@ -224,9 +224,10 @@ std::vector<Type> types_of() {
     return types;
 }
 
-string node_of(const Type& t) {
+string node_of(const Type& t, const std::string& spelled) {
     Json j;
     j.s("id", t.id).s("kind", t.kind).s("cpp", t.shown);
+    if (!spelled.empty()) j.s("spelled", spelled);   // the compiler's own spelling, which the build's IR can be read against
     if (!t.aliases.empty()) j.raw("aliases", Json::list(t.aliases));
     for (const auto& [k, v] : t.attrs) j.raw(k, v);
     return j.done();
@@ -281,7 +282,10 @@ string render() {
         }
         nodes.push_back(j.done());
     }
-    for (const auto& t : types) nodes.push_back(node_of(t));
+    for (const auto& t : types) {
+        const auto it = facts.find(t.id);
+        nodes.push_back(node_of(t, it == facts.end() ? std::string{} : it->second.spelled));
+    }
     for (const auto& r : refine_rows) edges.push_back(Json().s("kind", "refines").s("from", r.from).s("to", r.to).done());
 
     std::map<string, std::map<string, std::vector<int>>> ops_of;   // type id -> quantity -> the levels of its edges
