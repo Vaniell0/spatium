@@ -390,17 +390,22 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
         return hops;
     };
     std::vector<Law> kept;
-    // The merges are laws of every space: their instances are no news either.
+    // The merges are laws of every space: their instances are no news either, and a merge that is an instance of one
+    // kept before it (0 + f(a) = f(a) after 0 + a = a, or 0 + b = b, the same law with its variable renamed) is not
+    // kept itself. An instance is of no greater size: a renaming is of the same.
     for (auto& [t, o] : w.ghosts) {
         w.pool.push_back(t);
-        kept.push_back({int(w.pool.size()) - 1, o, false, ~Mask{0}, ~Mask{0}, t.size + w.pool[o].size});
+        const Law G{int(w.pool.size()) - 1, o, false, ~Mask{0}, ~Mask{0}, t.size + w.pool[o].size};
+        bool instance = false;
+        for (std::size_t q = 0; q < kept.size() && !instance; ++q) instance = kept[q].size <= G.size && instance_of(kept[q], G);
+        if (!instance) kept.push_back(G);
     }
     const std::size_t seeded = kept.size();
     for (const auto& L : found) {
         int instance = -1;
         for (std::size_t q = 0; q < kept.size(); ++q) {
             const auto& K_ = kept[q];
-            if (K_.size < L.size && (K_.hold & L.hold) == L.hold && K_.le == L.le && instance_of(K_, L)) { instance = int(q); break; }
+            if (K_.size <= L.size && (K_.hold & L.hold) == L.hold && K_.le == L.le && instance_of(K_, L)) { instance = int(q); break; }
         }
         if (instance >= 0) {
             if (!L.le) derived.push_back({L, {{L.a, L.b, instance}}, instance});
@@ -542,10 +547,21 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
             first_missing = false;
         }
     std::fprintf(sink, "],\n \"laws\": [");
+    // A merge holds where its terms are defined, which may be fewer spaces than all: byteswap(f(a)) = f(a) where f
+    // is defined on bytes alone, an instance of byteswap(a) = a, a law of bytes found after the merges were seeded.
+    std::vector<bool> shadowed(seeded, false);
+    for (std::size_t i = 0; i < seeded; ++i) {
+        Mask def = 0;
+        for (int k = 0; k < ns; ++k)
+            if (w.spaces[std::size_t(k)]->pool[std::size_t(kept[i].b)].defined()) def |= Mask{1} << k;
+        for (std::size_t q = seeded; q < kept.size() && !shadowed[i]; ++q)
+            shadowed[i] = kept[q].size <= kept[i].size && !kept[q].le && (kept[q].hold & def) == def && instance_of(kept[q], kept[i]);
+    }
     bool printed = false;
     for (std::size_t i = 0; i < kept.size(); ++i) {
         const auto& L = kept[i];
         const bool everywhere = i < seeded;
+        if (everywhere && shadowed[i]) continue;
         if (everywhere && !Sig::interesting(w.pool[L.a]) && !Sig::interesting(w.pool[L.b])) continue;
         std::fprintf(sink, "%s\n  {\"lhs\": %s, \"rel\": \"%s\", \"rhs\": %s, \"size\": %d, \"hold\": \"%s\", \"defined\": \"%s\",\n"
                     "   \"lhs_form\": %s, \"rhs_form\": %s}",
