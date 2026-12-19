@@ -147,6 +147,7 @@ add_executable(spatium_tests
     test_rsc_judge.cpp
     test_anneal.cpp
     test_coverage.cpp
+    test_mutate.cpp
     test_ir_clamp.cpp
     test_answer_synthesis.cpp
     test_answer_query.cpp
