@@ -280,4 +280,70 @@ inline const char* name(Checked c) {
     return "";
 }
 
+// ── the map from test cases to the lines each executes ───────────────────────────────────────────────────────
+// Each case of a project's tests run alone on a --coverage build, and the lines it executed kept: what a change
+// selects is every case that executes a line the change wrote, and what the change leaves to nobody is the lines it
+// wrote that no case executes -- the targets of a search, not of the tests. Read from rows "unit<TAB>case<TAB>file<TAB>
+// line", a file matched to a changed one as `reach` matches them (either path ends with the other).
+struct TestMap {
+    struct Case { std::string unit, name; };
+    std::vector<Case> cases;
+    std::map<std::string, std::map<int, std::vector<std::size_t>>> by_line;   // file -> line -> the cases executing it
+
+    static TestMap read(std::istream& in) {
+        TestMap m;
+        std::map<std::pair<std::string, std::string>, std::size_t> index;
+        for (std::string row; std::getline(in, row);) {
+            std::size_t a = row.find('\t'), b = a == std::string::npos ? a : row.find('\t', a + 1),
+                        c = b == std::string::npos ? b : row.find('\t', b + 1);
+            if (c == std::string::npos) continue;
+            const std::pair<std::string, std::string> key{row.substr(0, a), row.substr(a + 1, b - a - 1)};
+            auto [it, fresh] = index.try_emplace(key, m.cases.size());
+            if (fresh) m.cases.push_back({key.first, key.second});
+            auto& cs = m.by_line[row.substr(b + 1, c - b - 1)][std::atoi(row.c_str() + c + 1)];
+            if (cs.empty() || cs.back() != it->second) cs.push_back(it->second);
+        }
+        return m;
+    }
+
+    struct Selection {
+        std::vector<std::size_t> cases;                          // indices into `cases`, each once, in map order
+        std::size_t changed = 0, executed = 0;                   // changed lines in mapped files; of them, run by a case
+        std::vector<std::pair<std::string, int>> to_nobody;      // changed lines in mapped files no case executes
+    };
+
+    // A changed line counts where its file is one the map knows; a line no case executes is a comment, a declaration or
+    // code the tests never reach -- told apart by the file's executable lines when `executable` holds them.
+    Selection select(const std::map<std::string, std::set<int>>& changed,
+                     const std::map<std::string, Lines>& executable = {}) const {
+        const auto ends = [](const std::string& a, const std::string& b) {
+            return a.size() >= b.size() && a.compare(a.size() - b.size(), b.size(), b) == 0 &&
+                   (a.size() == b.size() || a[a.size() - b.size() - 1] == '/');
+        };
+        Selection s;
+        std::set<std::size_t> picked;
+        for (const auto& [file, lines] : changed) {
+            const std::map<int, std::vector<std::size_t>>* m = nullptr;
+            for (const auto& [name, L] : by_line)
+                if (ends(name, file) || ends(file, name)) { m = &L; break; }
+            if (!m) continue;
+            const Lines* x = nullptr;
+            for (const auto& [name, L] : executable)
+                if (ends(name, file) || ends(file, name)) { x = &L; break; }
+            for (int l : lines) {
+                const auto hit = m->find(l);
+                if (hit != m->end()) {
+                    ++s.changed, ++s.executed;
+                    picked.insert(hit->second.begin(), hit->second.end());
+                } else if (!x || x->executable.count(l)) {
+                    ++s.changed;
+                    s.to_nobody.emplace_back(file, l);
+                }
+            }
+        }
+        s.cases.assign(picked.begin(), picked.end());
+        return s;
+    }
+};
+
 }  // namespace rsc::coverage

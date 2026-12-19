@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdlib>
+#include <sstream>
 
 namespace cov = rsc::coverage;
 
@@ -107,4 +108,35 @@ TEST_CASE("coverage: a change's lines against the lines a check ran", "[rsc][cov
     CHECK(cov::reach(cov::changed_lines("+++ b/crypto/hash.c\n@@ -3,2 +2,0 @@\n-a\n-b\n"), measured).verdict() ==
           cov::Checked::No);
     CHECK(cov::reach({{"README", {1}}}, measured).verdict() == cov::Checked::Nothing);
+}
+
+TEST_CASE("coverage: a change selects the test cases that execute its lines", "[rsc][coverage]") {
+    std::istringstream rows(
+        "test_a\tsum of two\t/src/include/lib/add.hpp\t10\n"
+        "test_a\tsum of two\t/src/include/lib/add.hpp\t11\n"
+        "test_a\tsum of none\t/src/include/lib/add.hpp\t10\n"
+        "test_b\tproduct\t/src/include/lib/mul.hpp\t5\n"
+        "test_b\tproduct\t/src/include/lib/add.hpp\t11\n");
+    const auto map = cov::TestMap::read(rows);
+    REQUIRE(map.cases.size() == 3);
+    const auto names = [&](const cov::TestMap::Selection& s) {
+        std::set<std::string> n;
+        for (auto i : s.cases) n.insert(map.cases[i].unit + "/" + map.cases[i].name);
+        return n;
+    };
+    // a line two cases execute selects both, git's path from the root matched to the map's absolute one
+    const auto s = map.select({{"include/lib/add.hpp", {11}}});
+    CHECK(names(s) == std::set<std::string>{"test_a/sum of two", "test_b/product"});
+    CHECK(s.executed == 1);
+    // the case it must fail: a changed line no case executes selects nothing and is named, not taken as checked
+    const auto none = map.select({{"include/lib/add.hpp", {12}}});
+    CHECK(none.cases.empty());
+    REQUIRE(none.to_nobody.size() == 1);
+    CHECK(none.to_nobody[0] == std::pair<std::string, int>{"include/lib/add.hpp", 12});
+    // a file the map does not know (a README, a file no test compiles) is neither selected nor counted
+    CHECK(map.select({{"README", {1}}}).changed == 0);
+    // with the file's executable lines known, a comment line is not a line left to nobody
+    std::map<std::string, cov::Lines> exec{{"/src/include/lib/add.hpp", {{10, 11}, {10, 11, 13}}}};
+    CHECK(map.select({{"include/lib/add.hpp", {12}}}, exec).to_nobody.empty());
+    CHECK(map.select({{"include/lib/add.hpp", {13}}}, exec).to_nobody.size() == 1);
 }
