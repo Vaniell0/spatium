@@ -99,6 +99,7 @@ int select(int argc, char** argv) {
     if (all > 0) std::fprintf(stderr, ", time %.1f s of %.1f s", picked / 1000, all / 1000);
     std::fprintf(stderr, "\n");
     for (const auto& [file, line] : s.to_nobody) std::fprintf(stderr, "to nobody\t%s:%d\n", file.c_str(), line);
+    for (const auto& file : s.unmapped) std::fprintf(stderr, "not in the map\t%s\n", file.c_str());
     return 0;
 }
 

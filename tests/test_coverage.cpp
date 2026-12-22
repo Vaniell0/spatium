@@ -104,9 +104,13 @@ TEST_CASE("coverage: a change's lines against the lines a check ran", "[rsc][cov
     // gcov's path from the build directory matches git's from the root
     CHECK(cov::reach({{"src/crypto/hash.c", {2}}}, measured).verdict() == cov::Checked::Yes);
     CHECK(cov::reach({{"src/xcrypto/hash.c", {2}}}, measured).verdict() == cov::Checked::Nothing);
-    // a hunk that only removes lines from a measured file leaves nothing it could check
+    // a hunk that only removes lines names the two lines it fell between, which a check must run (line 2 ran, 3 did
+    // not), also where the same file gains lines elsewhere
+    CHECK(cov::changed_lines("+++ b/crypto/hash.c\n@@ -3,2 +2,0 @@\n-a\n-b\n").at("crypto/hash.c") == std::set<int>{2, 3});
+    CHECK(cov::changed_lines("+++ b/crypto/hash.c\n@@ -3,2 +2,0 @@\n-a\n-b\n@@ -9,0 +8 @@\n+c\n").at("crypto/hash.c") ==
+          std::set<int>{2, 3, 8});
     CHECK(cov::reach(cov::changed_lines("+++ b/crypto/hash.c\n@@ -3,2 +2,0 @@\n-a\n-b\n"), measured).verdict() ==
-          cov::Checked::No);
+          cov::Checked::Partly);
     CHECK(cov::reach({{"README", {1}}}, measured).verdict() == cov::Checked::Nothing);
 }
 

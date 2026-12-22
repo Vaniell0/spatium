@@ -208,8 +208,9 @@ inline std::vector<std::uintptr_t> points_of(const std::map<std::string, Lines>&
 
 // ── reach of a change ──────────────────────────────────────────
 
-// The lines a change writes, per file of the new side, from `git diff -U0` (a removal writes none: it is reached
-// through the lines around it, which the diff of a removal does not name, so a pure removal counts as unchecked).
+// The lines a change writes, per file of the new side, from `git diff -U0`. A removal writes none; it names the two
+// lines of the new side it fell between (`+N,0` is a removal after line N), the code a check must run to run where
+// the removed lines were -- else a removal in a file that also gains lines was lost, and a pure removal unchecked.
 inline std::map<std::string, std::set<int>> changed_lines(std::string_view diff) {
     std::map<std::string, std::set<int>> out;
     static const std::regex hunk(R"(^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@)");
@@ -226,7 +227,11 @@ inline std::map<std::string, std::set<int>> changed_lines(std::string_view diff)
         if (file.empty() || !std::regex_search(line, m, hunk)) continue;
         const int start = std::stoi(m[1]), count = m[2].matched ? std::stoi(m[2]) : 1;
         auto& s = out[file];
-        if (count == 0) continue;   // a removal: the file is named, no line written
+        if (count == 0) {   // a removal after line `start`: the lines around it
+            if (start > 0) s.insert(start);
+            s.insert(start + 1);
+            continue;
+        }
         for (int i = 0; i < count; ++i) s.insert(start + i);
     }
     return out;
@@ -310,6 +315,7 @@ struct TestMap {
         std::vector<std::size_t> cases;                          // indices into `cases`, each once, in map order
         std::size_t changed = 0, executed = 0;                   // changed lines in mapped files; of them, run by a case
         std::vector<std::pair<std::string, int>> to_nobody;      // changed lines in mapped files no case executes
+        std::vector<std::string> unmapped;                       // changed files the map does not know: no verdict on them
     };
 
     // A changed line counts where its file is one the map knows; a line no case executes is a comment, a declaration or
@@ -326,7 +332,7 @@ struct TestMap {
             const std::map<int, std::vector<std::size_t>>* m = nullptr;
             for (const auto& [name, L] : by_line)
                 if (ends(name, file) || ends(file, name)) { m = &L; break; }
-            if (!m) continue;
+            if (!m) { s.unmapped.push_back(file); continue; }
             const Lines* x = nullptr;
             for (const auto& [name, L] : executable)
                 if (ends(name, file) || ends(file, name)) { x = &L; break; }
