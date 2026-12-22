@@ -17,6 +17,9 @@
 // no case executes its line. OUT_DIR/mutants.tsv: id, file, line, column, from, to, verdict, the cases that killed it,
 // the cases that executed it; OUT_DIR/vacuous.tsv: a case and a line it executes where it killed none of the line's
 // mutants that some other case or none killed. The score on stdout: killed / (killed + survived + reached by nobody).
+// Each case a mutant would run is run first on the unmutated tree (OUT_DIR/baseline): one that fails there, times out
+// or matches no test is left out, and a line only such cases execute is reached by nobody; a unit that does not
+// build unmutated stops the measure (exit 2) rather than make every mutant stillborn.
 #include <rsc/core/coverage.hpp>
 #include <rsc/core/mutate.hpp>
 #include <rsc/core/process.hpp>
@@ -31,6 +34,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <string>
@@ -178,9 +182,64 @@ int mutate(int argc, char** argv) {
     for (const auto& [name, L] : map.by_line)
         if (name.starts_with(root.string() + "/") && !L.empty() && !L.begin()->second.empty())
             unit_of_file.emplace(name.substr(root.string().size() + 1), map.cases[L.begin()->second.front()].unit);
+    std::mutex print;
+    // The baseline: each case a mutant would run, run on the unmutated header first. A case that fails there, times
+    // out, or whose filter matches no test (--warn UnmatchedTestSpec makes that a failure) would kill every mutant it runs; it
+    // is left out of the verdicts and counted.
+    std::set<std::size_t> bad;
+    std::vector<std::string> unbuilt;   // a unit the unmutated tree does not build in: the measure cannot ask, so it stops
+    {
+        std::map<std::string, std::set<std::size_t>> need;
+        for (const auto& j : work)
+            for (auto c : j.cases) need[map.cases[c].unit].insert(c);
+        std::vector<std::pair<std::string, std::set<std::size_t>>> units(need.begin(), need.end());
+        std::atomic<std::size_t> at{0};
+        const fs::path base = out / "baseline";
+        fs::create_directories(base);
+        const auto run_base = [&] {
+            for (std::size_t k; (k = at++) < units.size();) {
+                const auto& [unit, cs] = units[k];
+                const auto cmd = commands.find(unit);
+                const std::string exe = (base / unit).string();
+                const bool built = cmd != commands.end() &&
+                                   rsc::process::run("g++ " + cmd->second + " -O0 -w -o " + quoted(exe) + " " + catch2,
+                                                     build, 900).code == 0;
+                std::set<std::size_t> failed;
+                std::map<std::size_t, std::string> why;
+                if (!built) {
+                    std::lock_guard lock(print);
+                    unbuilt.push_back(unit);
+                    continue;
+                }
+                for (auto c : cs) {
+                    const auto r = rsc::process::run(quoted(exe) + " --warn UnmatchedTestSpec " + quoted(filter_of(map.cases[c].name)), base.string(), 300);
+                    if (r.code != 0 || r.timed_out) {
+                        failed.insert(c);
+                        const auto tail = r.text.size() > 400 ? r.text.substr(r.text.size() - 400) : r.text;
+                        why[c] = (r.timed_out ? "timed out; " : "exit " + std::to_string(r.code) + "; ") + tail;
+                    }
+                }
+                fs::remove(exe);
+                std::lock_guard lock(print);
+                bad.insert(failed.begin(), failed.end());
+                for (auto c : failed)
+                    std::fprintf(stderr, "baseline fails, left out: %s/%s (%s)\n", unit.c_str(), map.cases[c].name.c_str(), why[c].c_str());
+            }
+        };
+        std::vector<std::thread> pool;
+        for (unsigned t = 0; t < std::max(1u, jobs); ++t) pool.emplace_back(run_base);
+        for (auto& t : pool) t.join();
+        if (!unbuilt.empty()) {
+            for (const auto& u : unbuilt) std::fprintf(stderr, "rsc_tests: unit %s does not build unmutated (its compiler and headers as BUILD compiled it?)\n", u.c_str());
+            return 2;
+        }
+        for (auto& j : work) std::erase_if(j.cases, [&](std::size_t c) { return bad.count(c) > 0; });
+        std::fprintf(stderr, "baseline: %zu cases in %zu units, %zu left out\n",
+                     std::accumulate(need.begin(), need.end(), std::size_t(0), [](std::size_t a, const auto& u) { return a + u.second.size(); }),
+                     need.size(), bad.size());
+    }
     std::vector<Verdict> verdicts(work.size());
     std::atomic<std::size_t> next{0};
-    std::mutex print;
     const auto worker = [&] {
         for (std::size_t k; (k = next++) < work.size();) {
             const Job& j = work[k];
