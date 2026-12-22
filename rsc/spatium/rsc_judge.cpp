@@ -69,14 +69,31 @@ constexpr double BUILD_S = 3600, TEST_S = 1800, LAW_S = 900, GEN_S = 600, IR_S =
 
 std::string q(const fs::path& p) { return "'" + p.string() + "'"; }
 
-struct Ran { int code; std::string out; };
+struct Ran { int code; std::string out; bool timed_out = false; };
 
 // A command in a directory, its output and error together, killed at its deadline (`rsc/core/process.hpp`).
 Ran run(const std::string& cmd, const fs::path& cwd, double timeout_s = 0) {
     const auto o = rsc::process::run(cmd, cwd.string(), timeout_s);
     std::string out = std::move(o.text);
     if (o.timed_out) out += "\n[timed out after " + std::to_string(int(timeout_s)) + " s]";
-    return {o.code, std::move(out)};
+    return {o.code, std::move(out), o.timed_out};
+}
+
+// Whether `rsc_laws hold` answered: empty when it did, else why its silence is no verdict. It exits 0 with no change
+// and 1 with changes, its first line "N laws checked on M spaces (...): K changes" and K lines after it; a timeout, a
+// crash, another exit or a first line that does not say so is "could not ask", never "nothing changed".
+std::string hold_asked(const Ran& c) {
+    if (c.timed_out) return "rsc_laws hold timed out";
+    if (c.code != 0 && c.code != 1) return "rsc_laws hold exited " + std::to_string(c.code) + ": " + c.out.substr(0, 400);
+    static const std::regex first(R"(^\d+ laws checked on [1-9]\d* spaces \(.*\): (\d+) changes)");
+    std::smatch m;
+    const std::string line = c.out.substr(0, c.out.find('\n'));
+    if (!std::regex_search(line, m, first)) return "rsc_laws hold said no verdict: " + line.substr(0, 200);
+    const std::size_t k = std::stoul(m[1]);
+    if ((k == 0) != (c.code == 0) || rsc::judge::law_changes(c.out).size() != k)
+        return "rsc_laws hold: exit " + std::to_string(c.code) + " with " + std::to_string(k) + " changes announced, " +
+               std::to_string(rsc::judge::law_changes(c.out).size()) + " read";
+    return {};
 }
 
 fs::path root;   // the checkout this runs from
@@ -224,6 +241,14 @@ rsc::judge::Loop judge(const std::string& branch, const std::string& base, const
                                           {"S", num(std::round(size.S() * 1e4) / 1e4)}}}};
     }});
 
+    // The judge's oracle -- rsc_laws, the law engine, its tolerance, the probes, the recorded laws -- is built from the
+    // tree it judges, so a branch that changes rsc/ could loosen what judges it. Such a branch is refused here; a change
+    // of the oracle itself is judged against the oracle of its merge base, not by this loop.
+    steps.push_back({"oracle untouched", true, [&] {
+        const std::string touched = trim(git("diff --name-only " + merge_base + " " + branch + " -- rsc/"));
+        return Result{touched.empty(), str(touched.empty() ? "rsc/ as at the merge base" : "the branch changes rsc/: " + touched.substr(0, 400))};
+    }});
+
     steps.push_back({"no weaker", true, [&] {
         const auto w = rsc::judge::weaker(test_sources(merge_base), test_sources(branch));
         const auto counts = [](const rsc::judge::Strength& s) {
@@ -260,6 +285,7 @@ rsc::judge::Loop judge(const std::string& branch, const std::string& base, const
             std::ofstream(snapshot) << git("show " + merge_base + ":rsc/spatium/laws.json");
             if (kind == "breaks a law of its neighbours") {
                 auto c = run("taskset -c " + CPUS + " " + laws_tool + " hold " + q(snapshot) + " " + q(space), TREE, LAW_S);
+                if (const auto asked = hold_asked(c); !asked.empty()) return Result{false, str(asked)};
                 const auto done = rsc::judge::task_done(space, claim, rsc::judge::law_changes(c.out));
                 return Result{done.ok, str(done.why)};
             }
@@ -296,6 +322,7 @@ rsc::judge::Loop judge(const std::string& branch, const std::string& base, const
         std::string first_line = "no space's headers changed";
         if (!reached.empty()) {
             auto c = run("taskset -c " + CPUS + " " + laws_tool + " hold " + q(snapshot) + reached, TREE, LAW_S);
+            if (const auto asked = hold_asked(c); !asked.empty()) return Result{false, str(asked)};
             lost = rsc::judge::regressions(rsc::judge::law_changes(c.out), kind == "breaks a law of its neighbours" ? space : "");
             first_line = c.out.substr(0, c.out.find('\n'));
         }
