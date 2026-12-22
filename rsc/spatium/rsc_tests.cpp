@@ -468,6 +468,45 @@ int pr(int argc, char** argv) {
                                     std::to_string(s.changed) + " changed lines (" + std::to_string(s.executed) + " executed by a case, " +
                                     std::to_string(to_nobody) + " by none, " + std::to_string(s.unmapped.size()) + " files not in the map)";
         if (s.cases.empty()) return jd::Result{true, text(summary)};
+        // With no test binary in BUILD (a configured tree, nothing built) or RSC_PR_UNITS=1, only the units that hold
+        // the selected cases are built, each alone at -O0 with its own compile command, in parallel, and only those
+        // cases run: a change pays for the tests it needs, not for every unit its headers reach.
+        const char* units_env = std::getenv("RSC_PR_UNITS");
+        if ((units_env && std::string(units_env) == "1") || !fs::exists(build + "/tests/spatium_tests")) {
+            const auto commands = unit_commands(build);
+            const std::string catch2 = catch2_libraries(build);
+            std::map<std::string, std::vector<std::size_t>> by_unit;
+            for (auto i : s.cases) by_unit[map.cases[i].unit].push_back(i);
+            std::vector<std::pair<std::string, std::vector<std::size_t>>> units(by_unit.begin(), by_unit.end());
+            const fs::path udir = out / "units";
+            fs::create_directories(udir);
+            std::atomic<std::size_t> at{0};
+            std::mutex m;
+            std::vector<std::string> failed;
+            const auto worker = [&] {
+                for (std::size_t k; (k = at++) < units.size();) {
+                    const auto& [unit, cs] = units[k];
+                    const auto cmd = commands.find(unit);
+                    const std::string exe = (udir / unit).string();
+                    const auto b = cmd == commands.end() ? rsc::process::Output{127, false, 0, "no compile command"}
+                                                         : rsc::process::run("g++ " + cmd->second + " -O0 -w -o " + ::quoted(exe) + " " + catch2, build, 900);
+                    std::string f;
+                    for (auto c : cs) f += (f.empty() ? "" : ",") + filter_of(map.cases[c].name);
+                    const auto r = b.code ? b : rsc::process::run(::quoted(exe) + " --warn UnmatchedTestSpec " + ::quoted(f), root.string(), 600);
+                    if (b.code == 0) fs::remove(exe);
+                    if (r.code || r.timed_out) {
+                        std::lock_guard lock(m);
+                        failed.push_back(unit + (b.code ? " (does not build)" : r.timed_out ? " (timed out)" : ""));
+                    }
+                }
+            };
+            std::vector<std::thread> pool;
+            for (int t = 0; t < std::max(1, std::atoi(jobs.c_str())); ++t) pool.emplace_back(worker);
+            for (auto& t : pool) t.join();
+            std::string seen = summary + "; " + std::to_string(units.size()) + " units built alone";
+            for (const auto& u : failed) seen += "; failed: " + u;
+            return jd::Result{failed.empty(), text(seen)};
+        }
         const auto r = rsc::process::run(::quoted(build + "/tests/spatium_tests") + " --warn UnmatchedTestSpec " + ::quoted(filter), root.string(), 1800);
         std::string last;   // Catch2's summary: the last line that is not empty
         std::istringstream lines(r.text);
