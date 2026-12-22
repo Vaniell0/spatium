@@ -1,7 +1,7 @@
 // A recorded set of laws held again (rsc/core/law_engine.hpp `changes`): what counts as a change of where a law
 // holds or is defined, on spaces whose values are set by hand -- a law of every space that still holds is none, a law
-// that starts holding on a space is a gain, one that stops is a regression, and a law of every space that a space can
-// no longer ask is none; a space the record does not have is refused.
+// that starts holding on a space is a gain, one that stops is a regression, a law of every space that a space can no
+// longer ask is a regression too, a law made to hold on fewer tuples is no gain; a space the record lacks is refused.
 
 #include <rsc/core/law_engine.hpp>
 
@@ -28,12 +28,13 @@ struct Sig {
 
 // A space where term 0 is the value `a` and term 1 the value `b` on four tuples; NaN-free unless undefined.
 struct Fixed final : rsc::laws::Space<Sig> {
-    Fixed(std::string n, double a, double b, bool defined = true) {
+    // `defined`: on how many of the four tuples both terms have a value (the first ones)
+    Fixed(std::string n, double a, double b, bool defined = true, int tuples = 4) {
         name = std::move(n);
         for (double v : {a, b}) {
             rsc::laws::Rows r;
-            r.at.assign(4, defined ? std::vector<double>{v} : std::vector<double>{});
-            r.count = defined ? 4 : 0;
+            for (int t = 0; t < 4; ++t) r.at.push_back(defined && t < tuples ? std::vector<double>{v} : std::vector<double>{});
+            r.count = defined ? tuples : 0;
             pool.push_back(r);
         }
     }
@@ -67,11 +68,25 @@ TEST_CASE("law record: what a change of a recorded law is", "[rsc][laws]") {
     CHECK(changes_on(make(Fixed("B", 2, 2)), on_a) == std::vector<std::string>{"B: a = b failed, now holds"});
     CHECK(changes_on(make(Fixed("A", 1, 2)), on_a) == std::vector<std::string>{"A: a = b held, now fails"});
     CHECK(changes_on(make(Fixed("C", 1, 2)), everywhere) == std::vector<std::string>{"C: a = b held, now fails"});
-    // a law of every space that C can no longer ask is no change; one recorded on A alone is
-    CHECK(changes_on(make(Fixed("C", 0, 0, false)), everywhere).empty());
+    // a law of every space that C can no longer ask is a change, as is one recorded on A alone: silence is no pass
+    CHECK(changes_on(make(Fixed("C", 0, 0, false)), everywhere) == std::vector<std::string>{"C: a = b held, now fails"});
     CHECK(changes_on(make(Fixed("A", 0, 0, false)), on_a) == std::vector<std::string>{"A: a = b held, now fails"});
     // a space the record has no column for is refused
     CHECK_THROWS_AS(changes_on(make(Fixed("Z", 1, 1)), everywhere), std::runtime_error);
+}
+
+TEST_CASE("law record: a law made to hold by leaving out the tuples where it failed is no gain", "[rsc][laws]") {
+    // recorded: holds on A, fails on B, both sides with a value on all four tuples of each
+    rsc::laws::Recorded law{"a", "=", "b", "a", "b", "100", "110"};
+    law.common = {4, 4, 0};
+    // B now equal on two tuples and undefined on the other two: it holds on what is left, which is no gain
+    CHECK(changes_on(make(Fixed("B", 2, 2, true, 2)), law) == std::vector<std::string>{"B: a = b holds on fewer tuples"});
+    // equal on all four is the gain; A on fewer tuples is a change too
+    CHECK(changes_on(make(Fixed("B", 2, 2)), law) == std::vector<std::string>{"B: a = b failed, now holds"});
+    CHECK(changes_on(make(Fixed("A", 1, 1, true, 2)), law) == std::vector<std::string>{"A: a = b holds on fewer tuples"});
+    // a record without counts (an older one) is read as before
+    law.common.clear();
+    CHECK(changes_on(make(Fixed("B", 2, 2, true, 2)), law) == std::vector<std::string>{"B: a = b failed, now holds"});
 }
 
 TEST_CASE("law record: what a world holds is counted cell by cell, whatever the record keeps", "[rsc][laws]") {

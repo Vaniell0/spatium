@@ -92,7 +92,7 @@ struct LawChange {
 };
 
 inline std::vector<LawChange> law_changes(const std::string& output) {
-    static const std::regex line(R"(\s+(\S+): (.+) (held, now fails|failed, now holds|is now defined|is no longer defined))");
+    static const std::regex line(R"(\s+(\S+): (.+) (held, now fails|failed, now holds|is now defined|is no longer defined|holds on fewer tuples))");
     std::vector<LawChange> out;
     std::istringstream in(output);
     for (std::string l; std::getline(in, l);) {
@@ -110,7 +110,8 @@ inline Done task_done(const std::string& space, const std::string& claim, const 
     bool claimed = false;
     for (const auto& c : changes) {
         if (c.space != space) continue;
-        if (c.what == "held, now fails") return {false, "a law stops holding on the task's space: " + c.law + " " + c.what};
+        if (c.what == "held, now fails" || c.what == "holds on fewer tuples")
+            return {false, (c.what == "held, now fails" ? "a law stops holding on the task's space: " : "a law on the task's space holds on fewer tuples: ") + c.law + " " + c.what};
         if (c.what == "failed, now holds") ++gained, claimed = claimed || c.law == claim;
     }
     if (claimed) return {true, claim + " now holds on " + space + ", with " + std::to_string(gained - 1) + " more"};
@@ -120,7 +121,8 @@ inline Done task_done(const std::string& space, const std::string& claim, const 
 inline std::vector<std::string> regressions(const std::vector<LawChange>& changes, const std::string& except_space = "") {
     std::vector<std::string> out;
     for (const auto& c : changes)
-        if ((c.what == "held, now fails" || c.what == "is no longer defined") && c.space != except_space)
+        if ((c.what == "held, now fails" || c.what == "is no longer defined" || c.what == "holds on fewer tuples") &&
+            c.space != except_space)
             out.push_back(c.space + ": " + c.law + " " + c.what);
     return out;
 }
