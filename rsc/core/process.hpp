@@ -64,12 +64,17 @@ inline Output run(const std::string& cmd, const std::string& cwd, double timeout
             else if (n == 0 || errno != EINTR) eof = true;
         }
         if (!exited && waitpid(pid, &status, WNOHANG) == pid) exited = true;
-        if (!exited && timeout_s > 0 &&
+        // The deadline holds until the pipe closes, not until the child exits: a descendant it left behind (a server, a
+        // daemon) can hold the pipe open, and its output so far is no complete answer -- timed out, the group killed.
+        if (!(eof && exited) && timeout_s > 0 &&
             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > timeout_s) {
             kill(-pid, SIGKILL);
-            kill(pid, SIGKILL);
-            waitpid(pid, &status, 0);
+            if (!exited) {
+                kill(pid, SIGKILL);
+                waitpid(pid, &status, 0);
+            }
             exited = out.timed_out = true;
+            break;
         }
     }
     close(fds[0]);
