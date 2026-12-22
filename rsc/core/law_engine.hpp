@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 // Laws found by enumeration: terms over a project's operations, evaluated on every space of a matrix, equal ones
 // merged, and what is left read off as laws -- each with the spaces it holds on and is defined on. What a project
 // supplies is a signature (its operations and sorts), its spaces (how a batch of terms is evaluated on one), and the

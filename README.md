@@ -340,5 +340,5 @@ More demos exist in `examples/` — analytical ray tracing, a Schwarzschild/Kerr
 
 ## License
 
-Apache License 2.0 — see [`LICENSE`](LICENSE). Contributing guide: [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Apache License 2.0 — see [`LICENSE`](LICENSE). The engine under [`rsc/core/`](rsc/core/) is licensed apart, under the Business Source License 1.1 -- see [`rsc/core/LICENSE`](rsc/core/LICENSE): any use is free, continuous integration included; releasing software that `rsc/core` analysed, tested or changed publishes the laws it found for that release, unaltered, within 30 days, or takes a commercial licence; each version becomes Apache-2.0 four years after its release. Versions of `rsc/` published up to abedfc9 (2026-11-29) remain Apache-2.0, and the rest of the library, `rsc/spatium` included, is Apache-2.0. Contributing guide: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 Project history: [`docs/ROADMAP.md`](docs/ROADMAP.md).

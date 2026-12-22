@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 #pragma once
 // A typed graph of a library, and the question "by what routes can I get this?" asked of it.
 //
