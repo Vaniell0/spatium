@@ -143,7 +143,9 @@ template<class Sig> struct World {
     std::unordered_map<std::string, std::vector<int>> buckets;
 
     // Merge candidates share a key read on spaces whose operations are closed forms, where a
-    // term is defined on every tuple or on none.
+    // term is defined on every tuple or on none. A key within 1e-9 of zero is zero: rounding noise around it (1e-17,
+    // -0, -1e-17) printed apart and kept terms rows_eq calls equal from ever being compared. Two values either side of
+    // a rounding step of the third digit still fall apart; the bucket is a speed-up that can only miss a merge.
     std::vector<int> key_spaces;
     std::string key(const std::vector<const Rows*>& rows, const T& t) const {
         std::string k = std::to_string(int(t.sort)) + ":" + std::to_string(t.base);
@@ -151,6 +153,7 @@ template<class Sig> struct World {
             const double h = rows_key(*rows[i]);
             char buf[32];
             if (std::isnan(h)) std::snprintf(buf, sizeof buf, "|u");
+            else if (std::abs(h) < 1e-9) std::snprintf(buf, sizeof buf, "|0");
             else std::snprintf(buf, sizeof buf, "|%.3g", h);
             k += buf;
         }
@@ -158,7 +161,7 @@ template<class Sig> struct World {
     }
 
     // Adds a batch of terms built from the pool: evaluated on every space at once, then each kept
-    // unless it equals, wherever both are defined, a term already kept.
+    // unless it equals, wherever both are defined, a term already kept that is defined wherever it is.
     void add(std::vector<T> batch, bool merge = true) {
         std::vector<std::thread> workers;
         std::atomic<std::size_t> next{0};
@@ -179,6 +182,8 @@ template<class Sig> struct World {
                 bool met = false, differ = false;
                 for (std::size_t k = 0; k < spaces.size() && !differ; ++k) {
                     const Rows &a = spaces[k]->pool[o], &b = *rows[k];
+                    // defined where the kept term is not: merging would drop its values there, so it stays a term
+                    if (b.defined() && !a.defined()) { differ = true; break; }
                     if (!(a.defined() && b.defined())) continue;
                     if (!rows_eq(a, b, tol)) differ = true;
                     met = true;
@@ -386,6 +391,8 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
 
     // A law the closure already holds, with the chain that shows it: each hop an equality, by a kept
     // law or by congruence. `instance` is the kept law it is an instance of, in one hop.
+    // The chain is the path through the joins in the order they were made, not the shortest proof, and a congruence
+    // hop names only the first argument the two terms differ in: its depth is an upper bound.
     struct Derived { Law law; std::vector<Edge> chain; int instance; };
     std::vector<Derived> derived;
     // the hops from a to b through the joins that made them one: a breadth-first search over the
@@ -428,6 +435,7 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
         if (!instance) kept.push_back(G), seeded_def.push_back(g < w.ghost_def.size() ? w.ghost_def[g] : ~Mask{0});
     }
     const std::size_t seeded = kept.size();
+    std::vector<std::pair<Law, int>> instances;   // equalities found as instances of a kept law, with that law
     for (const auto& L : found) {
         int instance = -1;
         for (std::size_t q = 0; q < kept.size(); ++q) {
@@ -435,7 +443,14 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
             if (K_.size <= L.size && (K_.hold & L.hold) == L.hold && K_.le == L.le && instance_of(K_, L)) { instance = int(q); break; }
         }
         if (instance >= 0) {
-            if (!L.le) derived.push_back({L, {{L.a, L.b, instance}}, instance});
+            // an instance is not kept, but it holds: its two terms are one in every closure it holds on, now and later,
+            // so what follows from it is not kept either (joined by the kept law it instantiates)
+            if (!L.le) {
+                derived.push_back({L, {{L.a, L.b, instance}}, instance});
+                instances.push_back({L, instance});
+                for (auto& [m, cl] : closures)
+                    if ((L.hold & m) == m) cl.join(L.a, L.b, instance);
+            }
             continue;
         }
         auto [it, fresh] = closures.try_emplace(L.hold);
@@ -447,6 +462,8 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
                 const auto& K_ = kept[q];
                 if (!K_.le && K_.a < n && K_.b < n && (K_.hold & L.hold) == L.hold) c.join(K_.a, K_.b, int(q));
             }
+            for (const auto& [I, q] : instances)
+                if (I.a < n && I.b < n && (I.hold & L.hold) == L.hold) c.join(I.a, I.b, q);
         }
         close(c);
         if (c.find(L.a) == c.find(L.b)) {
