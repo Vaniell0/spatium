@@ -25,28 +25,28 @@
  {
   "kind": "breaks a law of its neighbours",
   "space": "S2xE1",
-  "claim": "0 = d(q,q)",
-  "laws": 5,
+  "claim": "0 = 1/2*d(q,q)",
+  "laws": 6,
   "examples": [
-   "0 = d(q,q)",
    "0 = 1/2*d(q,q)",
-   "0 = (d(p,p)+d(q,q))",
-   "0 = d(q,exp(p,log(p,q)))",
-   "d(p,r) = (d(p,r)+d(q,q))"
+   "0 = 2*d(q,q)",
+   "0 = (d(q,q)+d(r,r))",
+   "d(r,r) = 1/2*d(q,q)",
+   "2*d(r,r) = d(q,exp(r,log(r,q)))"
   ],
   "check": "rsc_laws hold rsc/spatium/laws.json S2xE1"
  },
  {
   "kind": "breaks a law of its neighbours",
   "space": "S2xS2",
-  "claim": "0 = d(q,q)",
-  "laws": 15,
+  "claim": "0 = 1/2*d(q,q)",
+  "laws": 14,
   "examples": [
-   "0 = d(q,q)",
    "0 = 1/2*d(q,q)",
-   "0 = (d(p,p)+d(q,q))",
-   "0 = d(q,exp(p,log(p,q)))",
-   "d(p,q) = (d(p,q)+d(q,q))"
+   "0 = 2*d(q,q)",
+   "0 = (d(q,q)+d(r,r))",
+   "d(r,r) = 1/2*d(q,q)",
+   "d(q,r) = (d(q,q)+d(q,r))"
   ],
   "check": "rsc_laws hold rsc/spatium/laws.json S2xS2"
  },
@@ -54,12 +54,9 @@
   "kind": "breaks a law of its neighbours",
   "space": "SPD2-affine",
   "claim": "d(q,exp(p,2u)) <= d(exp(p,2u),q)",
-  "laws": 5,
+  "laws": 2,
   "examples": [
    "d(q,exp(p,2u)) <= d(exp(p,2u),q)",
-   "d(q,exp(p,2w)) <= d(exp(p,2w),q)",
-   "d(r,exp(p,2u)) <= d(exp(p,2u),r)",
-   "d(r,exp(p,2w)) <= d(exp(p,2w),r)",
    "d(q,exp(p,(u+w))) <= d(exp(p,(u+w)),q)"
   ],
   "check": "rsc_laws hold rsc/spatium/laws.json SPD2-affine"
@@ -67,14 +64,14 @@
  {
   "kind": "breaks a law of its neighbours",
   "space": "SPD2-affinexS2",
-  "claim": "0 = d(q,q)",
-  "laws": 27,
+  "claim": "0 = 2*d(q,q)",
+  "laws": 10,
   "examples": [
-   "0 = d(q,q)",
-   "0 = d(r,r)",
-   "0 = (d(p,p)+d(q,q))",
-   "0 = (d(p,p)+d(r,r))",
-   "2*d(q,q) <= d(q,r)"
+   "0 = 2*d(q,q)",
+   "0 = 2*d(r,r)",
+   "0 = (d(q,q)+d(r,r))",
+   "d(q,r) = (d(q,q)+d(q,r))",
+   "1/2*d(q,q) = d(r,exp(q,log(q,r)))"
   ],
   "check": "rsc_laws hold rsc/spatium/laws.json SPD2-affinexS2"
  },
@@ -82,13 +79,13 @@
   "kind": "breaks a law of its neighbours",
   "space": "Sphere-implicit",
   "claim": "p = exp(q,log(q,p))",
-  "laws": 25,
+  "laws": 9,
   "examples": [
    "p = exp(q,log(q,p))",
-   "p = exp(r,log(r,p))",
-   "q = exp(p,log(p,q))",
-   "q = exp(r,log(r,q))",
-   "r = exp(p,log(p,r))"
+   "(u+-u) = log(p,exp(q,log(q,p)))",
+   "(u+-u) = log(p,exp(r,log(r,p)))",
+   "-log(p,exp(p,u)) = log(p,exp(p,-u))",
+   "-log(p,exp(p,w)) = log(p,exp(p,-w))"
   ],
   "check": "rsc_laws hold rsc/spatium/laws.json Sphere-implicit",
   "triaged": "an erased level set: its log is a retraction, the chord projected on the tangent plane, and the library withholds its distance for that reason (core/access.hpp)"
@@ -97,13 +94,13 @@
   "kind": "breaks a law of its neighbours",
   "space": "Torus-chart",
   "claim": "p = exp(q,log(q,p))",
-  "laws": 25,
+  "laws": 9,
   "examples": [
    "p = exp(q,log(q,p))",
-   "p = exp(r,log(r,p))",
-   "q = exp(p,log(p,q))",
-   "q = exp(r,log(r,q))",
-   "r = exp(p,log(p,r))"
+   "(u+-u) = log(p,exp(q,log(q,p)))",
+   "(u+-u) = log(p,exp(r,log(r,p)))",
+   "-log(p,exp(p,u)) = log(p,exp(p,-u))",
+   "-log(p,exp(p,w)) = log(p,exp(p,-w))"
   ],
   "check": "rsc_laws hold rsc/spatium/laws.json Torus-chart",
   "triaged": "an erased chart: its exp is project(p + v t), a retraction, so exp after log is not the identity"
@@ -112,7 +109,7 @@
   "kind": "breaks a law of its neighbours",
   "space": "Torus-typed",
   "claim": "d(p,exp(p,u)) = d(p,exp(p,-u))",
-  "laws": 14,
+  "laws": 12,
   "examples": [
    "d(p,exp(p,u)) = d(p,exp(p,-u))",
    "d(p,exp(p,u)) <= d(p,exp(p,-u))",
