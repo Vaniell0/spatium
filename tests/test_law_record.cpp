@@ -69,8 +69,8 @@ TEST_CASE("law record: what a change of a recorded law is", "[rsc][laws]") {
     CHECK(changes_on(make(Fixed("A", 1, 2)), on_a) == std::vector<std::string>{"A: a = b held, now fails"});
     CHECK(changes_on(make(Fixed("C", 1, 2)), everywhere) == std::vector<std::string>{"C: a = b held, now fails"});
     // a law of every space that C can no longer ask is a change, as is one recorded on A alone: silence is no pass
-    CHECK(changes_on(make(Fixed("C", 0, 0, false)), everywhere) == std::vector<std::string>{"C: a = b held, now fails"});
-    CHECK(changes_on(make(Fixed("A", 0, 0, false)), on_a) == std::vector<std::string>{"A: a = b held, now fails"});
+    CHECK(changes_on(make(Fixed("C", 0, 0, false)), everywhere) == std::vector<std::string>{"C: a = b is no longer defined"});
+    CHECK(changes_on(make(Fixed("A", 0, 0, false)), on_a) == std::vector<std::string>{"A: a = b is no longer defined"});
     // a space the record has no column for is refused
     CHECK_THROWS_AS(changes_on(make(Fixed("Z", 1, 1)), everywhere), std::runtime_error);
 }
