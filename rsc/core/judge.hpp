@@ -118,6 +118,24 @@ inline Done task_done(const std::string& space, const std::string& claim, const 
     return {false, claim + " still does not hold on " + space};
 }
 
+// Whether a law check (law_engine `hold`) answered: empty when it did, else why its silence is no verdict. It exits 0
+// with no change and 1 with changes, its first line "N laws checked on M spaces (...): K changes" and K lines after it;
+// a timeout, a crash, another exit or a first line that does not say so is "could not ask", never "nothing changed".
+inline std::string hold_answered(int code, bool timed_out, const std::string& out) {
+    if (timed_out) return "the law check timed out";
+    if (code != 0 && code != 1) return "the law check exited " + std::to_string(code) + ": " + out.substr(0, 400);
+    static const std::regex first(R"(^\d+ laws checked on [1-9]\d* spaces \(.*\): (\d+) changes)");
+    std::smatch m;
+    const std::string line = out.substr(0, out.find('\n'));
+    if (!std::regex_search(line, m, first)) return "the law check said no verdict: " + line.substr(0, 200);
+    const std::size_t k = std::stoul(m[1]);
+    const std::size_t read = law_changes(out).size();
+    if ((k == 0) != (code == 0) || read != k)
+        return "the law check: exit " + std::to_string(code) + " with " + std::to_string(k) + " changes announced, " +
+               std::to_string(read) + " read";
+    return {};
+}
+
 inline std::vector<std::string> regressions(const std::vector<LawChange>& changes, const std::string& except_space = "") {
     std::vector<std::string> out;
     for (const auto& c : changes)

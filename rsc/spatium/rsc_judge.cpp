@@ -79,22 +79,7 @@ Ran run(const std::string& cmd, const fs::path& cwd, double timeout_s = 0) {
     return {o.code, std::move(out), o.timed_out};
 }
 
-// Whether `rsc_laws hold` answered: empty when it did, else why its silence is no verdict. It exits 0 with no change
-// and 1 with changes, its first line "N laws checked on M spaces (...): K changes" and K lines after it; a timeout, a
-// crash, another exit or a first line that does not say so is "could not ask", never "nothing changed".
-std::string hold_asked(const Ran& c) {
-    if (c.timed_out) return "rsc_laws hold timed out";
-    if (c.code != 0 && c.code != 1) return "rsc_laws hold exited " + std::to_string(c.code) + ": " + c.out.substr(0, 400);
-    static const std::regex first(R"(^\d+ laws checked on [1-9]\d* spaces \(.*\): (\d+) changes)");
-    std::smatch m;
-    const std::string line = c.out.substr(0, c.out.find('\n'));
-    if (!std::regex_search(line, m, first)) return "rsc_laws hold said no verdict: " + line.substr(0, 200);
-    const std::size_t k = std::stoul(m[1]);
-    if ((k == 0) != (c.code == 0) || rsc::judge::law_changes(c.out).size() != k)
-        return "rsc_laws hold: exit " + std::to_string(c.code) + " with " + std::to_string(k) + " changes announced, " +
-               std::to_string(rsc::judge::law_changes(c.out).size()) + " read";
-    return {};
-}
+std::string hold_asked(const Ran& c) { return rsc::judge::hold_answered(c.code, c.timed_out, c.out); }
 
 fs::path root;   // the checkout this runs from
 
