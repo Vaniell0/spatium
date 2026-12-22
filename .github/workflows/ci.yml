@@ -187,7 +187,9 @@ jobs:
             exit 1
           fi
 
-  # RSC on every pull request: the change through the judge's loop (rsc_tests pr) -- its size and whether it changes
+  # RSC on every pull request, the pull request's build and test: only the units holding the cases the test map selects
+  # are built and run (RSC_PR_UNITS=1), so a small change takes seconds; the full builds run on main and nightly.
+  # The change goes through the judge's loop (rsc_tests pr) -- its size and whether it changes
   # the oracle (rsc/), the tests no weaker by name and count, the cases the test map selects for its lines, the base's
   # recorded laws on the spaces it reaches (every space when the oracle changed; a check that did not answer fails),
   # and the mutants of its changed lines with their survivors. The map (each case's executed lines) is built nightly
@@ -217,12 +219,12 @@ jobs:
             cmake -B build-rsc -G Ninja -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_BUILD_TYPE=Release \
               -DSPATIUM_BUILD_VIEWER=OFF -DSPATIUM_BUILD_BENCHMARKS=OFF -DSPATIUM_BUILD_TESTS=ON \
               -DSPATIUM_EIGEN=ON -DSPATIUM_BOOST=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON &&
-            cmake --build build-rsc -j --target spatium_tests rsc_laws rsc_tests'
+            cmake --build build-rsc -j --target rsc_laws rsc_tests'
       - name: The change through the loop
         run: |
           test -s rsc-map/map.tsv || { echo "::error::no test map in the cache: run rsc-map (workflow_dispatch)"; exit 1; }
           nix develop --command bash -c \
-            'build-rsc/rsc/rsc_tests pr . rsc-map/map.tsv build-rsc ${{ github.event.pull_request.base.sha }} rsc-out 4'
+            'RSC_PR_UNITS=1 build-rsc/rsc/rsc_tests pr . rsc-map/map.tsv build-rsc ${{ github.event.pull_request.base.sha }} rsc-out 4'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -302,7 +304,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v4
 
@@ -327,38 +329,19 @@ jobs:
 
       - uses: ./.github/actions/ccache
 
-      - name: Configure
+      - name: "Configure, build and test (scripts/ci/job.sh, the same on a laptop with FULL=1 scripts/ci/local.sh)"
         env:
           CC: gcc-15
           CXX: g++-15
           RSC_IR_CXX: /usr/bin/clang++-19
-        run: |
-          cmake -B build -G Ninja \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-          -DCMAKE_BUILD_TYPE=Release \
-            -DSPATIUM_BUILD_VIEWER=OFF \
-            -DSPATIUM_BUILD_BENCHMARKS=OFF \
-            -DSPATIUM_BUILD_EXAMPLES=ON \
-            -DSPATIUM_EIGEN=ON \
-            -DSPATIUM_BOOST=ON
-
-      - name: Build
-        run: cmake --build build -j
-
-      - name: What the compiler cache gave
-        if: always()
-        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure -j
+        run: scripts/ci/job.sh bare-build build
 
   debug-build:
     name: Debug build (asserts actually run)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     # Every other job here builds Release, so NDEBUG removes assert() and
     # a whole class of defect passes CI green: misusing a dependency in a
     # way that dependency catches with an assertion. That is not
@@ -386,37 +369,18 @@ jobs:
 
       - uses: ./.github/actions/ccache
 
-      - name: Configure
+      - name: "Configure, build and test (scripts/ci/job.sh, the same on a laptop with FULL=1 scripts/ci/local.sh)"
         env:
           CC: gcc-15
           CXX: g++-15
-        run: |
-          cmake -B build-debug -G Ninja \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-          -DCMAKE_BUILD_TYPE=Debug \
-            -DSPATIUM_BUILD_VIEWER=OFF \
-            -DSPATIUM_BUILD_BENCHMARKS=OFF \
-            -DSPATIUM_BUILD_EXAMPLES=OFF \
-            -DSPATIUM_EIGEN=ON \
-            -DSPATIUM_BOOST=OFF
-
-      - name: Build
-        run: cmake --build build-debug -j
-
-      - name: What the compiler cache gave
-        if: always()
-        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
-
-      - name: Test
-        run: ctest --test-dir build-debug --output-on-failure -j
+        run: scripts/ci/job.sh debug-build build-debug
 
   bare-build-no-boost:
     name: cmake build with no optional deps at all (gcc15)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v4
 
@@ -437,29 +401,11 @@ jobs:
 
       - uses: ./.github/actions/ccache
 
-      - name: Configure
+      - name: "Configure, build and test (scripts/ci/job.sh, the same on a laptop with FULL=1 scripts/ci/local.sh)"
         env:
           CC: gcc-15
           CXX: g++-15
-        run: |
-          cmake -B build -G Ninja \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-          -DCMAKE_BUILD_TYPE=Release \
-            -DSPATIUM_BUILD_VIEWER=OFF \
-            -DSPATIUM_BUILD_BENCHMARKS=OFF \
-            -DSPATIUM_BUILD_EXAMPLES=ON \
-            -DSPATIUM_BUILD_TESTS=ON
-
-      - name: Build
-        run: cmake --build build -j
-
-      - name: What the compiler cache gave
-        if: always()
-        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure -j
+        run: scripts/ci/job.sh bare-build-no-boost build
 
       - name: Umbrella headers compile with nothing but -Iinclude
         run: |
@@ -583,7 +529,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     # This was expected to be red on introduction -- nothing in the tree had
     # ever been compiled by anything but GCC, and std::print appears in 25
     # example and test files. It passed on the first run that got as far as
@@ -615,26 +561,8 @@ jobs:
 
       - uses: ./.github/actions/ccache
 
-      - name: Configure
+      - name: "Configure, build and test (scripts/ci/job.sh, the same on a laptop with FULL=1 scripts/ci/local.sh)"
         env:
           CC: clang-19
           CXX: clang++-19
-        run: |
-          cmake -B build-clang -G Ninja \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-          -DCMAKE_BUILD_TYPE=Release \
-            -DSPATIUM_BUILD_VIEWER=OFF \
-            -DSPATIUM_BUILD_BENCHMARKS=OFF \
-            -DSPATIUM_BUILD_EXAMPLES=ON \
-            -DSPATIUM_BUILD_TESTS=ON
-
-      - name: Build
-        run: cmake --build build-clang -j
-
-      - name: What the compiler cache gave
-        if: always()
-        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
-
-      - name: Test
-        run: ctest --test-dir build-clang --output-on-failure -j
+        run: scripts/ci/job.sh clang build-clang
