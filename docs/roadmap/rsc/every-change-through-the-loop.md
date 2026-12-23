@@ -11,9 +11,10 @@ files:
   - .github/workflows/ci.yml
 open:
   - rsc-pr has not run on GitHub: nothing is pushed while publication is frozen; it runs locally per change
-  - the map comes from the nightly rsc-map through the cache; a pull request's map is the last night's, its lines shifted by what merged since
+  - the map comes from the nightly rsc-map through the cache; its lines are read by the commit it names, but a case added on main since is in no map until the next night
+  - two cases outlast the map's 300 s at -O0 (test_connectivity's matrix, test_position's notation) and the pairs of paths hold no case, so none of them is in the map: they run when their own source changes, not for a header they read
+  - a changed header that no program includes by name is reported and compiled by nothing
   - a change of rsc/ is checked by the changed tools; an oracle built at the base would need a second build
-  - two test units (test_atom_upgrade, test_elements) do not build alone and are not in the map
 ---
 `rsc_tests pr ROOT MAP BUILD BASE OUT` runs one change through `judge::Loop`: its size and whether it changes the
 oracle (rsc/), reported; the test cases of the base still there by name and count; the cases the map selects for its
@@ -30,6 +31,13 @@ where its terms are defined; a law that now holds on fewer tuples is a change, s
 gains nothing; near-zero merge keys are compared; a merge never drops a term's values; instances join the closure; a
 removal names the lines around it. The judge refuses a branch that changes rsc/. The records were written again: 574
 laws (966 before, instances kept since 12-18), 61 categorical (2833).
+
+The selection was corrected on 2026-12-23. The map is numbered by the tree it was built on, and the change's lines were
+looked up in it by their new numbers: of 125 past commits replayed as additions, 45 lost cases they needed and 14 got
+none. The map now names its commit (`rev`), and `coverage::before` reads a line by its number there. A case the change
+adds is in no map, so three planted breaks passed with 0 cases selected (a failing case in a known file, one in a new
+file, one that does not compile): a changed test source is now built and run whole, any other changed source is compiled
+as the build compiles it, and a test source no CMakeLists names is refused.
 
 Checked: a branch of today's work against this morning passes every step but the laws, where 130 laws recorded as
 'all' (distance on Torus-chart and Sphere-implicit, which have none) now show as undefined; against HEAD it is accepted,

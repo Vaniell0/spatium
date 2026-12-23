@@ -208,12 +208,14 @@ inline std::vector<std::uintptr_t> points_of(const std::map<std::string, Lines>&
 
 // ── reach of a change ──────────────────────────────────────────
 
-// The lines a change writes, per file of the new side, from `git diff -U0`. A removal writes none; it names the two
-// lines of the new side it fell between (`+N,0` is a removal after line N), the code a check must run to run where
-// the removed lines were -- else a removal in a file that also gains lines was lost, and a pure removal unchecked.
-inline std::map<std::string, std::set<int>> changed_lines(std::string_view diff) {
-    std::map<std::string, std::set<int>> out;
-    static const std::regex hunk(R"(^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@)");
+// One hunk of `git diff -U0`: `old_count` lines from `old_start` became `count` lines from `start`. With a count of 0
+// its start is the line before the gap: nothing stands there on that side.
+struct Hunk { int old_start, old_count, start, count; };
+
+// The hunks of a diff, per file of the new side, in order. A deleted file has no new side and is absent.
+inline std::map<std::string, std::vector<Hunk>> hunks(std::string_view diff) {
+    std::map<std::string, std::vector<Hunk>> out;
+    static const std::regex hunk(R"(^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@)");
     std::string file;
     std::istringstream in{std::string(diff)};
     for (std::string line; std::getline(in, line);) {
@@ -225,15 +227,46 @@ inline std::map<std::string, std::set<int>> changed_lines(std::string_view diff)
         }
         std::smatch m;
         if (file.empty() || !std::regex_search(line, m, hunk)) continue;
-        const int start = std::stoi(m[1]), count = m[2].matched ? std::stoi(m[2]) : 1;
-        auto& s = out[file];
-        if (count == 0) {   // a removal after line `start`: the lines around it
-            if (start > 0) s.insert(start);
-            s.insert(start + 1);
-            continue;
-        }
-        for (int i = 0; i < count; ++i) s.insert(start + i);
+        const auto n = [&](int g) { return m[g].matched ? std::stoi(m[g]) : 1; };
+        out[file].push_back({n(1), n(2), n(3), n(4)});
     }
+    return out;
+}
+
+// The lines a change writes, per file of the new side. A removal writes none; it names the two lines of the new side it
+// fell between, the code a check must run to run where the removed lines were -- else a removal in a file that also
+// gains lines was lost, and a pure removal unchecked.
+inline std::map<std::string, std::set<int>> changed_lines(std::string_view diff) {
+    std::map<std::string, std::set<int>> out;
+    for (const auto& [file, hs] : hunks(diff))
+        for (const auto& h : hs) {
+            auto& s = out[file];
+            if (h.count == 0 && h.start > 0) s.insert(h.start);
+            if (h.count == 0) s.insert(h.start + 1);
+            for (int i = 0; i < h.count; ++i) s.insert(h.start + i);
+        }
+    return out;
+}
+
+// The lines of the old side a line of the new one stands for, by the file's hunks: the same line under its old number;
+// for a rewritten line all its hunk replaced; for an added one the two lines it came between; and for a line beside a
+// removal the removed ones too. What was measured on the old side is read by these, never by the new number.
+inline std::set<int> before(const std::vector<Hunk>& hs, int line) {
+    std::set<int> out;
+    int shift = 0;
+    for (const auto& h : hs) {
+        const bool beside = h.count == 0 && (line == h.start || line == h.start + 1), inside = line >= h.start && line < h.start + h.count;
+        if (beside || inside)
+            for (int i = 0; i < h.old_count; ++i) out.insert(h.old_start + i);
+        if (inside && h.old_count == 0) {
+            if (h.old_start > 0) out.insert(h.old_start);
+            out.insert(h.old_start + 1);
+        }
+        if (inside) return out;
+        if (line < h.start + (h.count == 0)) break;
+        shift += h.count - h.old_count;
+    }
+    out.insert(line - shift);
     return out;
 }
 
@@ -319,8 +352,9 @@ struct TestMap {
     };
 
     // A changed line counts where its file is one the map knows; a line no case executes is a comment, a declaration or
-    // code the tests never reach -- told apart by the file's executable lines when `executable` holds them.
-    Selection select(const std::map<std::string, std::set<int>>& changed,
+    // code the tests never reach -- told apart by the file's executable lines when `executable` holds them. The map is
+    // numbered by the tree it was built on: `since` holds the hunks from that tree to the changed one.
+    Selection select(const std::map<std::string, std::set<int>>& changed, const std::map<std::string, std::vector<Hunk>>& since,
                      const std::map<std::string, Lines>& executable = {}) const {
         const auto ends = [](const std::string& a, const std::string& b) {
             return a.size() >= b.size() && a.compare(a.size() - b.size(), b.size(), b) == 0 &&
@@ -336,15 +370,19 @@ struct TestMap {
             const Lines* x = nullptr;
             for (const auto& [name, L] : executable)
                 if (ends(name, file) || ends(file, name)) { x = &L; break; }
+            const auto h = since.find(file);
             for (int l : lines) {
-                const auto hit = m->find(l);
-                if (hit != m->end()) {
-                    ++s.changed, ++s.executed;
+                bool ran = false, code = !x;
+                for (int o : h == since.end() ? std::set<int>{l} : before(h->second, l)) {
+                    code = code || x->executable.count(o);
+                    const auto hit = m->find(o);
+                    if (hit == m->end()) continue;
+                    ran = true;
                     picked.insert(hit->second.begin(), hit->second.end());
-                } else if (!x || x->executable.count(l)) {
-                    ++s.changed;
-                    s.to_nobody.emplace_back(file, l);
                 }
+                s.changed += ran || code;
+                s.executed += ran;
+                if (!ran && code) s.to_nobody.emplace_back(file, l);
             }
         }
         s.cases.assign(picked.begin(), picked.end());

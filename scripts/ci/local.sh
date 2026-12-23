@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A change's CI on a laptop, from the same steps as .github/workflows/ci.yml. By default what a pull request runs:
-# rsc_tests pr in units mode (the cases the test map selects, built alone; the laws on the spaces the change reaches;
+# rsc_tests pr (the cases the test map selects and the changed units, built alone; the laws on the spaces the change reaches;
 # the mutants of its lines) -- seconds for a small change. FULL=1 runs the build jobs main and the nightly run
 # (scripts/ci/job.sh), one after another, and prints each one's wall time. Inside the dev shell.
 #   scripts/ci/local.sh [BASE] [OUT_DIR]      BASE: origin/main; OUT_DIR: ~/tmp/ci-local
@@ -12,7 +12,7 @@ mkdir -p "$out"
 if [ "${FULL:-0}" != 1 ]; then
   build=${BUILD:-build}
   start=$SECONDS
-  RSC_PR_UNITS=1 "$build/rsc/rsc_tests" pr . "${MAP:-$HOME/tmp/spatium-cov/tmap/v2/map.tsv}" "$build" "$base" "$out/pr" "${JOBS:-6}"
+  "$build/rsc/rsc_tests" pr . "${MAP:-$HOME/tmp/spatium-cov/tmap/v2/map.tsv}" "$build" "$base" "$out/pr" "${JOBS:-6}"
   rc=$?
   echo "pull request checks: exit $rc, $((SECONDS - start)) s"
   exit $rc
