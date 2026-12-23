@@ -348,7 +348,7 @@ template<class T>
 concept enclosure = requires(const T& x) { x.lo; x.hi; less(x, x); };
 template<class T>
 concept encloses = enclosure<T> || requires(const T& x) {
-    x.deriv;
+    requires requires { x.deriv; } || requires { x.d; };   // one tangent (Dual) or N (DualN)
     requires enclosure<std::remove_cvref_t<decltype(x.value)>>;
 };
 // An arithmetic of expansions (algebra/series.hpp): a series in an infinitesimal, which has the
@@ -358,7 +358,11 @@ concept expansion = requires(const T& x) { x.valuation(); x.known_to(); };
 // What an enclosure says of a value it cannot compute: any number.
 template<encloses T> T unbounded() {
     if constexpr (enclosure<T>) return T::entire();
-    else return {unbounded<std::remove_cvref_t<decltype(T{}.value)>>(), unbounded<std::remove_cvref_t<decltype(T{}.value)>>()};
+    else if constexpr (requires { T{}.d; }) {
+        T r(unbounded<std::remove_cvref_t<decltype(T{}.value)>>());
+        r.d.fill(r.value), r.live = true;
+        return r;
+    } else return {unbounded<std::remove_cvref_t<decltype(T{}.value)>>(), unbounded<std::remove_cvref_t<decltype(T{}.value)>>()};
 }
 } // namespace detail
 

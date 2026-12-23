@@ -48,6 +48,24 @@ Vec<T, N> gradient(F&& f, const Vec<T, N>& p) {
     return g;
 }
 
+// The derivative at 0 of g, a function of one number, by central differences, with the bound the
+// differences carry themselves: D(s) = (g(s) - g(-s)) / 2s at h and at h/2, the second the estimate.
+// Its truncation is a third of D(h) - D(h/2) where the error goes as h^2 (Richardson); the bound
+// takes 4/3 of that difference, plus the rounding of two evaluations, 8 eps (|g(0)| + 1) / h. A
+// smooth g gets a tight bound and a noisy one a loose one, stated, in place of a tolerance typed in.
+// For a gradient along a direction d at x: g(s) = f(x + s d).
+template<Scalar T> struct Difference {
+    T value, bound;
+};
+
+template<Scalar T, typename G>
+Difference<T> central_difference(G&& g, T h) {
+    using std::abs;
+    auto d = [&](T s) { return (g(s) - g(-s)) / (T{2} * s); };
+    const T d1 = d(h), d2 = d(h / T{2});
+    return {d2, T{4} / T{3} * abs(d1 - d2) + T{8} * std::numeric_limits<T>::epsilon() * (abs(g(T{0})) + T{1}) / h};
+}
+
 namespace calculus_detail {
 
 // One Simpson panel over [a,b] given f at the two endpoints and the midpoint.

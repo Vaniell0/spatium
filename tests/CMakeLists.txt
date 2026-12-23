@@ -22,7 +22,6 @@ add_executable(spatium_tests
     test_softmax.cpp
     test_network.cpp
     test_information.cpp
-    test_parameter_free.cpp
     test_sprt.cpp
     test_tree.cpp
     test_tree_search.cpp
@@ -140,6 +139,7 @@ add_executable(spatium_tests
     test_spacetime_scene.cpp
     test_chart.cpp
     test_rsc_graph.cpp
+    test_dual_n.cpp
     test_answer_synthesis.cpp
     test_answer_query.cpp
     test_answer_respond.cpp

@@ -6,6 +6,7 @@
 #  include <spatium/core/error.hpp>
 #  include <spatium/core/interval.hpp>
 #  include <spatium/algebra/dual.hpp>
+#  include <spatium/algebra/dual_n.hpp>
 #  include <spatium/algebra/linear_solve.hpp>
 #  include <array>
 #  include <algorithm>
@@ -190,11 +191,13 @@ Roots<T> roots_on(F&& f, const Interval<T>& box, const Budget& budget = {}) {
 // The same in N unknowns: f maps N intervals to N, and a root is a point where all N vanish.
 // Krawczyk's operator stands for Newton's step,
 //     K(X) = m - Y f(m) + (I - Y J(X)) (X - m),
-// m the middle of X, J(X) the Jacobian on X (N passes of dual numbers, one per unknown), Y the
+// m the middle of X, J(X) the Jacobian on X (one pass of DualN, a tangent per unknown), Y the
 // inverse of J's middle. Every root of X is in K(X): K(X) missing X leaves none, and K(X) inside X
 // holds exactly one (Krawczyk; Moore and Kioustelidis). A piece where some f_i leaves zero out
 // holds none. A root on a cut is retried on K(X) widened, as on a segment, and a root found from
 // two pieces is one where their boxes meet. A root where J is singular stays undecided.
+//
+// f is called with a Box<T, N> and with a std::array<DualN<Interval<T>, N>, N>: a generic lambda, or lowered fields.
 
 template<Scalar T, std::size_t N>
 struct RootsN {
@@ -210,7 +213,7 @@ struct RootsN {
 template<Scalar T, std::size_t N, class F>
 RootsN<T, N> roots_on(F&& f, const Box<T, N>& box, const Budget& budget = {}) {
     using I = Interval<T>;
-    using D = Dual<I>;
+    using D = DualN<I, N>;
     RootsN<T, N> out;
     out.box = box;
     const auto misses_zero = [](const I& y) { return y.is_empty() || T(0) < y.lo || y.hi < T(0); };
@@ -234,13 +237,12 @@ RootsN<T, N> roots_on(F&& f, const Box<T, N>& box, const Budget& budget = {}) {
         for (std::size_t i = 0; i < N; ++i) m[i] = I{x[i].mid()};
         const Box<T, N> fm = values(m);
         std::array<std::array<I, N>, N> J;   // J[i][j] = d f_i / d x_j on X
-        for (std::size_t j = 0; j < N; ++j) {
-            std::array<D, N> xd;
-            for (std::size_t k = 0; k < N; ++k) xd[k] = D{x[k], I{k == j ? T(1) : T(0)}};
-            ++out.evaluations;
-            const auto fd = f(xd);
-            for (std::size_t i = 0; i < N; ++i) J[i][j] = fd[i].deriv;
-        }
+        std::array<D, N> xd;
+        for (std::size_t k = 0; k < N; ++k) xd[k] = D::variable(x[k], k);
+        ++out.evaluations;
+        const auto fd = f(xd);
+        for (std::size_t i = 0; i < N; ++i)
+            for (std::size_t j = 0; j < N; ++j) J[i][j] = fd[i].d[j];
         Matrix<T, N, N> c{};
         for (std::size_t i = 0; i < N; ++i)
             for (std::size_t j = 0; j < N; ++j) {

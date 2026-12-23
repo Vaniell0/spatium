@@ -351,3 +351,22 @@ TEST_CASE("riemannian_minimize on a space with intrinsic coordinates agrees with
         CHECK_THAT(by_gradient[1], WithinAbs(by_logs[1], 1e-6));
     }
 }
+
+TEST_CASE("a central difference carries its own bound, and a wrong derivative lies beyond it", "[calculus][difference]") {
+    using spatium::central_difference;
+    for (double x : {-2.0, -0.3, 0.0, 0.7, 1.9}) {
+        auto g = [x](double s) { return std::sin(x + s) * std::exp(0.5 * (x + s)); };
+        const double exact = (std::cos(x) + 0.5 * std::sin(x)) * std::exp(0.5 * x);
+        for (double h : {1e-2, 1e-3, 1e-4}) {
+            const auto d = central_difference(g, h);
+            INFO("x " << x << " h " << h << ": " << d.value << " +- " << d.bound << " against " << exact);
+            CHECK(std::abs(d.value - exact) <= d.bound);
+            // the case it must fail: a derivative off by a part in a million is outside the bound where the steps are fine
+            if (h <= 1e-3) CHECK(std::abs(d.value - exact * (1 + 1e-6) - 1e-6) > d.bound);
+        }
+    }
+    // the bound follows the function: a function with a rough part gets a looser one, at the same step
+    auto smooth = [](double s) { return std::sin(s); };
+    auto rough = [](double s) { return std::sin(s) + 1e-4 * std::sin(300 * s); };
+    CHECK(central_difference(rough, 1e-3).bound > 100 * central_difference(smooth, 1e-3).bound);
+}

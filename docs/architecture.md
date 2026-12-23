@@ -266,7 +266,6 @@ algebra/                                — linear algebra, complex, polynomials
   models/network.hpp                     TanhNet<F, H, T> — one hidden tanh layer, squared loss, backward pass
   models/tree.hpp                        ScoreTree<K, T> — column thresholds scoring a row, bits; softmax of scores
   analysis/optimize.hpp                  AdaGrad<N, T>, Adam<N, T>, Muon<N, R, C, T> — step rules given a gradient
-  analysis/parameter_free.hpp            LayerDoG<T>, MuonDoG<T>, PolyAverage<T> — step rules with no rate, shaped at run time
 
 spaces/                                 — concrete mathematical spaces
   euclidean.hpp          94 lines        Euclidean<N,T> — flat space, satisfies all concepts

@@ -7,7 +7,6 @@
 "algebra/concepts.hpp: Monoid",
 "algebra/concepts.hpp: Semigroup",
 "algebra/dual.hpp: Dual32",
-"algebra/dual.hpp: trunc",
 "algebra/eigen_decomp.hpp: EigenDecomposition",
 "algebra/functions.hpp: poly_eval",
 "algebra/matrix.hpp: Mat2f",

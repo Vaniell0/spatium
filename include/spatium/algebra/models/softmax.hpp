@@ -7,10 +7,55 @@
 #  include <cassert>
 #  include <cmath>
 #  include <cstddef>
+#  include <ranges>
 #  include <span>
 #endif
 
 SPATIUM_EXPORT namespace spatium::inline algebra {
+
+// ── From scores, not probabilities ─────────────────────────────────
+//
+// A model gives scores (logits); its distribution is softmax(s), p_i = exp(s_i) / sum_j exp(s_j). Taking the
+// probabilities first loses what the scores say where a chance is tiny (statistics/information.hpp takes
+// probabilities), and exp overflows past s ~ 709, so these work on the scores with the largest taken out:
+//
+//   log_sum_exp(s)                  log sum exp(s_i) as {top, log_total}: top the largest score, log_total the log
+//                                   of sum exp(s_i - top), each term at most 1; over any range, walked twice, so
+//                                   scores computed on the fly need no buffer (LinearSoftmax's are)
+//   cross_entropy_of_scores(s, y)   -log p_y = log_sum_exp(s) - s_y, and its gradient at the scores, p - e_y, into
+//                                   `grad` when one is given; computed in the scalar of `grad` (a float score is
+//                                   read as a double)
+
+template <class T> struct LogSumExp {
+    T top, log_total;
+    T value() const { return top + log_total; }
+};
+
+template <std::ranges::forward_range R, class T = std::remove_cvref_t<std::ranges::range_value_t<R>>>
+LogSumExp<T> log_sum_exp(R&& scores) {
+    using std::exp;
+    using std::log;
+    auto it = std::ranges::begin(scores);
+    T top = T(*it);
+    for (++it; it != std::ranges::end(scores); ++it)
+        if (const T s = T(*it); s > top)
+            top = s;
+    T total{0};
+    for (const auto& s : scores)
+        total = total + exp(T(s) - top);
+    return {top, log(total)};
+}
+
+template <class T, class S> T cross_entropy_of_scores(std::span<const S> s, std::size_t y, std::span<T> grad = {}) {
+    using std::exp;
+    const T lse = log_sum_exp(s | std::views::transform([](const S& x) { return T(x); })).value();
+    if (!grad.empty()) {
+        assert(grad.size() == s.size());
+        for (std::size_t c = 0; c < s.size(); ++c)
+            grad[c] = exp(T(s[c]) - lse) - (c == y ? T{1} : T{0});
+    }
+    return lse - T(s[y]);
+}
 
 // ── A softmax over a linear score ─────────────────────────────────
 //
@@ -128,16 +173,8 @@ template <std::size_t K, Scalar T = double> class LinearSoftmax {
     };
 
     Normaliser normaliser(std::span<const Row> list, T temperature) const {
-        using std::exp;
-        using std::log;
-        T top = score(list[0]) / temperature;
-        for (std::size_t i = 1; i < list.size(); ++i)
-            if (const T s = score(list[i]) / temperature; s > top)
-                top = s;
-        T total{0};
-        for (const Row& x : list)
-            total = total + exp(score(x) / temperature - top);
-        return {temperature, top, log(total)};
+        const LogSumExp<T> lse = log_sum_exp(list | std::views::transform([&](const Row& x) { return score(x) / temperature; }));
+        return {temperature, lse.top, lse.log_total};
     }
 
     Weights weights_{};
