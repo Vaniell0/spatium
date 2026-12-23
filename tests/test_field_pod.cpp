@@ -9,10 +9,13 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <format>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 using namespace spatium;
@@ -227,6 +230,133 @@ TEST_CASE("Every structural field in the donut scene interprets bit for bit",
     CHECK(refused.size() == report.opaque_fields);
     CHECK(evaluations > 0);
     CHECK(mismatches == 0);
+}
+
+// A kernel op is what its caller defines: here the dot product of two vectors on the row, read on the host,
+// lowered, at fp32 and as GLSL, merged like any other op, and NaN in an arithmetic it gives no function for.
+TEST_CASE("A kernel op computes what its caller defines, on the host, lowered, at fp32 and in GLSL", "[field][pod][glsl]") {
+    using F = bd::ScalarField<double>;
+    auto def = std::make_shared<bd::KernelDef>();
+    def->name = "dot";
+    def->vecs = {"a", "b"};
+    auto dot = []<class T>(const bd::KernelArgs<T>& x) {
+        if (x.sizes[0] < (x.row + 1) * x.n || x.sizes[1] < (x.row + 1) * x.n) return T(std::numeric_limits<double>::quiet_NaN());
+        T s{};
+        for (std::uint32_t j = 0; j < x.n; ++j) s = s + x.vecs[0][x.row * x.n + j] * x.vecs[1][x.row * x.n + j];
+        return s;
+    };
+    def->host = dot;
+    def->host_f = dot;
+    def->glsl = "    float s = 0.0;\n"
+                "    for (int j = 0; j < n; ++j) s += {0}[field_vec_base * n + j] * {1}[field_vec_base * n + j];\n"
+                "    return s;\n";
+    const auto one = F::kernel(def, 3);
+    REQUIRE(one.has_value());
+    const F f = *one * F{2.0};
+
+    const std::vector<double> a{1, 2, 3, 4, 5, 6}, b{0.5, -1, 2, 3, -2, 0.25};
+    const bd::NamedVec<double> named[2] = {{"a", a.data(), a.size()}, {"b", b.data(), b.size()}};
+    bd::FieldInputs<double> in;
+    in.named = named;
+    in.named_count = 2;
+    in.vec_row = 1;
+    const double expected = 2.0 * (4 * 3 + 5 * -2 + 6 * 0.25);
+    CHECK(f(in) == expected);
+
+    const auto pod = bd::lower(f);
+    REQUIRE(pod.has_value());
+    CHECK(bits(bd::interpret(*pod, in)) == bits(expected));
+
+    const std::vector<float> af(a.begin(), a.end()), bf(b.begin(), b.end());
+    const bd::NamedVec<float> named_f[2] = {{"a", af.data(), af.size()}, {"b", bf.data(), bf.size()}};
+    bd::FieldInputs<float> in_f;
+    in_f.named = named_f;
+    in_f.named_count = 2;
+    in_f.vec_row = 1;
+    CHECK(std::abs(bd::interpret(bd::converted<float>(*pod), in_f) - static_cast<float>(expected)) < 1e-5f);
+
+    const F twice = *one + *one;
+    CHECK(std::ranges::count_if(twice.ops(), [](const auto& n) { return n.op == bd::Op::Kernel; }) == 1);
+
+    auto no_float = std::make_shared<bd::KernelDef>(*def);
+    no_float->host_f = nullptr;
+    const auto pod_nf = bd::lower(*F::kernel(no_float, 3));
+    REQUIRE(pod_nf.has_value());
+    CHECK(std::isnan(bd::interpret(bd::converted<float>(*pod_nf), in_f)));
+
+    auto m = bd::glsl_vulkan_module();
+    REQUIRE(bd::emit_scalar(m, f, "g").has_value());
+    CHECK(m.code.find("float field_kernel_0(int n, int k)") != std::string::npos);
+    CHECK(m.code.find("field_vec_0[field_vec_base * n + j] * field_vec_1[field_vec_base * n + j]") != std::string::npos);
+    CHECK(m.code.find("field_kernel_0(3, 0)") != std::string::npos);
+}
+
+// A point field whose components each sum a different vector: every component's Sum names its own reduction,
+// not the first one the module declared.
+TEST_CASE("Each component of a point field calls the reduction of its own vector", "[field][pod][glsl]") {
+    using F = bd::ScalarField<double>;
+    using V = bd::VecField<double>;
+    auto m = bd::glsl_vulkan_module();
+    REQUIRE(bd::emit_vector(m, V::make(F::sum("a", 2), F::sum("b", 2), F{0.0}), "w").has_value());
+    const auto body = m.code.substr(m.code.find("vec3 w(FieldIn in_)"));
+    CHECK(body.find("field_sum_0(") != std::string::npos);
+    CHECK(body.find("field_sum_1(") != std::string::npos);
+}
+
+// An instance past a layer's rows has no row to read: NaN in both interpreters, as At and Pick read past their vectors.
+TEST_CASE("A layer read past its rows is NaN in the field and in its lowered form", "[field][pod]") {
+    using F = bd::ScalarField<double>;
+    const auto w = std::make_shared<const std::vector<double>>(std::vector<double>{1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+    const F layer = *F::matvec_rows("x", 2, w);   // three rows of two
+    const auto pod = bd::lower(layer);
+    REQUIRE(pod.has_value());
+    const std::vector<double> x{0.5, -1.0};
+    const bd::NamedVec<double> named[] = {{"x", x.data(), x.size()}};
+    bd::FieldInputs<double> in;
+    in.named = named;
+    in.named_count = 1;
+    in.id = 2;
+    CHECK(layer(in) == 5.0 * 0.5 - 6.0);
+    CHECK(bd::interpret(*pod, in) == layer(in));
+    in.id = 3;
+    CHECK(std::isnan(layer(in)));
+    CHECK(std::isnan(bd::interpret(*pod, in)));
+}
+
+// A centred Sum whose centre is the module's first vector: index 0 is a vector like any other, not "no centre".
+TEST_CASE("A Sum centred on the module's first vector is emitted centred", "[field][pod][glsl]") {
+    using F = bd::ScalarField<double>;
+    auto m = bd::glsl_vulkan_module();
+    REQUIRE(bd::emit_scalar(m, F::at("c"), "first").has_value());
+    REQUIRE(bd::emit_scalar(m, F::sum("x", 3, "c"), "spread").has_value());
+    REQUIRE(m.vecs.size() == 2);
+    CHECK(m.vecs[0] == "c");
+    CHECK(m.code.find("float x = field_vec_1[base + j] - field_vec_0[head];") != std::string::npos);
+    CHECK(m.code.find("acc += x * x;") != std::string::npos);
+}
+
+// A WebGL2 fragment has no instance and no named vector to read, so a field that reads one is refused by name,
+// as a noise or a gather is, rather than written into a shader that does not compile.
+TEST_CASE("A WebGL2 field refuses the ops that read a named vector or the instance", "[field][pod][glsl]") {
+    using F = bd::ScalarField<double>;
+    const auto w = std::make_shared<const std::vector<double>>(std::vector<double>{1.0, 2.0, 3.0, 4.0});
+    auto layer = F::matvec("x", 2, 0, w);
+    REQUIRE(layer.has_value());
+    for (const F& f : {F::sum("x", 2), F::at("x"), F::pick(w), *layer}) {
+        auto m = bd::glsl_es_module();
+        CHECK_FALSE(bd::emit_scalar_es(m, f, "g").has_value());
+    }
+}
+
+// The prelude reads a table only where it declares the buffer the table lives in: as the instance kernels call it,
+// and as the module a scene's fields are emitted into.
+TEST_CASE("A GLSL prelude reads only the buffers it declares", "[field][pod][glsl]") {
+    for (const std::string& p : {bd::glsl_prelude(0, 1), bd::glsl_prelude(2, 3), bd::glsl_vulkan_module().code}) {
+        CHECK((p.find("field_perm[") == std::string::npos || p.find("buffer FieldPerm") != std::string::npos));
+        CHECK((p.find("field_points[") == std::string::npos || p.find("buffer FieldPoints") != std::string::npos));
+        CHECK((p.find("field_weights[") == std::string::npos || p.find("buffer FieldWeights") != std::string::npos));
+        CHECK((p.find("field_symbols[") == std::string::npos || p.find("buffer FieldSymbols") != std::string::npos));
+    }
 }
 
 // The GLSL emitter refuses what lowering refuses, and a deformation has no

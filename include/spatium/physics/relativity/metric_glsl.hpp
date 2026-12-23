@@ -3,13 +3,13 @@
 // step built on it, for a compute shader to trace rays through the same
 // spacetime the host does.
 //
-// The metric's ten entries share one pool (metric_field.hpp); each op of
-// the pool is emitted once as a value and its four partials -- forward-
-// mode differentiation, one float and one vec4 per op -- so the device
-// gets d g_{mu nu} / d x^kappa exactly as Dual<T> gives the host, with no
-// finite differences and no symbolic step in between. Then the Christoffel
-// symbols (GLSL's own inverse(mat4)), the geodesic equation and one RK4
-// step, transcribed from geodesic.hpp.
+// Each of the ten entries and its four partials d g / d x^k is a field --
+// the derivative written by io/field_derivative.hpp's rules, the same the
+// library differentiates every field by -- and all fifty are emitted by the
+// one GLSL emitter (io/field_glsl.hpp) into one scope, so a value two of
+// them share (Kerr's Sigma, sin and cos of theta) is computed once. Then the
+// Christoffel symbols (GLSL's own inverse(mat4)), the geodesic equation and
+// one RK4 step, transcribed from geodesic.hpp.
 //
 // The specification on the host is geodesic.hpp itself run in float --
 // MetricField evaluates on Dual<float> as it does on Dual<double> -- so a
@@ -19,7 +19,9 @@
 // Not part of any module: a header of strings, like render/gpu/gpu_trace_glsl.hpp.
 
 #include <spatium/io/field.hpp>
+#include <spatium/io/field_derivative.hpp>
 #include <spatium/io/field_glsl.hpp>
+#include <spatium/io/field_pod.hpp>
 #include <spatium/physics/relativity/metric_field.hpp>
 #include <format>
 #include <string>
@@ -29,50 +31,22 @@ namespace spatium::physics::relativity {
 // `void <name>(vec4 x, out float g[10], out vec4 dg[10])`: the ten entries
 // in MetricField::kEntries order, and dg[e][k] = d g_e / d x^k.
 inline std::string emit_metric_glsl(const MetricField<double>& metric, const std::string& name) {
-    using io::build::Op;
-    const auto& pool = metric.pool();
-    std::string body;
-    const auto f = [](double v) { return io::build::detail::glsl_float(v); };
-    for (std::size_t i = 0; i < pool.size(); ++i) {
-        const auto& n = pool[i];
-        const auto a = std::format("v{}", n.a), da = std::format("d{}", n.a);
-        const auto b = std::format("v{}", n.b), db = std::format("d{}", n.b);
-        std::string v, d;
-        switch (static_cast<Op>(n.code)) {
-            case Op::Const: v = f(n.value); d = "vec4(0.0)"; break;
-            case Op::Coord:
-                v = std::format("x[{}]", n.k);
-                d = std::format("vec4({}, {}, {}, {})", n.k == 0 ? "1.0" : "0.0", n.k == 1 ? "1.0" : "0.0",
-                                n.k == 2 ? "1.0" : "0.0", n.k == 3 ? "1.0" : "0.0");
-                break;
-            case Op::Add: v = a + " + " + b; d = da + " + " + db; break;
-            case Op::Sub: v = a + " - " + b; d = da + " - " + db; break;
-            case Op::Mul: v = a + " * " + b; d = std::format("{} * {} + {} * {}", da, b, a, db); break;
-            case Op::Div:
-                v = a + " / " + b;
-                d = std::format("({} * {} - {} * {}) / ({} * {})", da, b, a, db, b, b);
-                break;
-            case Op::Min:
-                v = std::format("({0} < {1} ? {0} : {1})", a, b);
-                d = std::format("({0} < {1} ? {2} : {3})", a, b, da, db);
-                break;
-            case Op::Max:
-                v = std::format("({0} < {1} ? {1} : {0})", a, b);
-                d = std::format("({0} < {1} ? {3} : {2})", a, b, da, db);
-                break;
-            case Op::Sin: v = "sin(" + a + ")"; d = std::format("cos({}) * {}", a, da); break;
-            case Op::Cos: v = "cos(" + a + ")"; d = std::format("-sin({}) * {}", a, da); break;
-            case Op::Sqrt: v = "sqrt(" + a + ")"; d = std::format("{} / (2.0 * sqrt({}))", da, a); break;
-            case Op::Less: v = std::format("({} < {} ? 1.0 : 0.0)", a, b); d = "vec4(0.0)"; break;
-            default: v = "0.0"; d = "vec4(0.0)"; break;   // refused by MetricField::make
-        }
-        body += std::format("    float v{0} = {1};\n    vec4 d{0} = {2};\n", i, v, d);
-    }
-    // The roots, recovered from the same place operator() reads them.
+    namespace bd = io::build;
+    bd::GlslScope sc;
+    const bd::GlslInputs in{"m_", "m_.x"};   // a metric reads the point of spacetime only
+    const auto emit = [&](const bd::Field<double>& f) {
+        const auto pod = bd::lower(f);   // a metric's ops all lower: MetricField::make refused the rest
+        return bd::emit_scalar_into(sc, pod->ops.data(), static_cast<std::uint32_t>(pod->ops.size()), {}, in);
+    };
     std::string out;
-    for (std::size_t e = 0; e < 10; ++e)
-        out += std::format("    g[{0}] = v{1};\n    dg[{0}] = d{1};\n", e, metric.root(e));
-    return std::format("void {}(vec4 x, out float g[10], out vec4 dg[10]) {{\n{}{}}}\n", name, body, out);
+    for (std::size_t e = 0; e < 10; ++e) {
+        const auto& g = metric.fields()[e];
+        std::array<std::string, 4> d;
+        for (std::uint32_t k = 0; k < 4; ++k) d[k] = emit(bd::derivative_in_coord(g, k)->simplified());   // every metric op has a rule
+        out += std::format("    g[{}] = {};\n    dg[{}] = vec4({}, {}, {}, {});\n", e, emit(g), e, d[0], d[1], d[2], d[3]);
+    }
+    return std::format("struct MetricIn_ {{ vec4 x; }};\nvoid {}(vec4 x, out float g[10], out vec4 dg[10]) {{\n    MetricIn_ m_ = MetricIn_(x);\n{}{}}}\n",
+                       name, sc.body, out);
 }
 
 // The geodesic equation and one RK4 step, over a metric function emitted by

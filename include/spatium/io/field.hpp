@@ -363,6 +363,40 @@ enum class Op : std::uint8_t {
     // and does not lower: what it means is not yet decided, and no plain-data form can say so.
     Symbol,
 
+    // One row of a dense layer, sum_j W[row][j] x[j]: the row in `k`, the input count in `n_in`,
+    // the whole matrix in `weights` (row-major, rows * n_in numbers) and the input vector's name
+    // in `name`. The op reads two pieces of data, not two children: the weights are numbers the op
+    // reads, for the reason Net's are, and the vector is a named input a caller sets on the
+    // evaluation (FieldInputs::vec), as a symbol's value is set by `bind`. Lowered, the matrix is a
+    // buffer and the vector another, so a layer trained further, or applied to another input, is
+    // the same program. Written as scalar ops it would be rows * n_in symbol reads, each a load
+    // from a buffer: measured on an integrated GPU at 0.35 ms and a 37 000-line shader for one
+    // 96 x 96 layer (a probe outside this repository). Its derivative in a symbol is zero;
+    // the transpose of a layer is the caller's to write, as another MatVec over the transposed
+    // matrix.
+    MatVec,
+
+    // Two reads at the instance's index, `id`: `At` the vector's entry `vec[id]` (the vector named in
+    // `name`, as a MatVec's), `Pick` the parameter vector's entry `weights[id]`. Together with MatVec
+    // they are how an elementwise op over channels is written as one scalar field: a kernel sets
+    // the instance to the channel (`FieldInputs::id`, `gl_GlobalInvocationID` on a device), the
+    // weights are data, and the op is one load. Zero children; their derivative in a symbol is zero.
+    At, Pick,
+
+    // An operation over named vectors that the IR does not know, described by its caller (`KernelDef`):
+    // the vectors it reads, its value on the host, and the body of the GLSL function a device calls. One
+    // invocation evaluates it for one entry, at the instance and the row it is given. Two numbers parametrise
+    // it, `n_in` and `k`, which the caller's functions read as they define. Zero children; its derivative in
+    // a symbol is zero. What a model computes that is no field of the library's own lives here, outside it.
+    Kernel,
+
+    // A reduction over the named vector: the sum of its `n_in` entries at the row (`field_vec_base`), or, with
+    // `name2` set, of their squared distances from the second vector's entry at the head -- the mean and the
+    // variance a layer norm takes, each as one field, the sums in the body's own order. The instance is not
+    // read and the row is a head: one invocation a head writes one value, and a per-channel op reads it with
+    // `Field::at_head`. Zero children.
+    Sum,
+
     // One child: its size, |x|. A calculator's question writes it as often as a square root, and
     // with only min and max it read max(x, -x) on the page; it is total, and one instruction on
     // every target.
@@ -427,6 +461,11 @@ inline const char* op_name(Op o) {
         case Op::Log:    return "Log";
         case Op::Exp:    return "Exp";
         case Op::Symbol: return "Symbol";
+        case Op::MatVec: return "MatVec";
+        case Op::At:     return "At";
+        case Op::Pick:   return "Pick";
+        case Op::Kernel: return "Kernel";
+        case Op::Sum:    return "Sum";
         case Op::Abs:    return "Abs";
         case Op::Net:    return "Net";
         case Op::Pow:    return "Pow";
@@ -449,6 +488,32 @@ inline std::uint32_t arity(Op o) {
     return is_binary(o) ? 2 : 0;
 }
 
+// What a kernel's host function is handed: the numbers of each vector it names, in its order, with their
+// sizes, the instance, the row the vectors are on, and its two parameters.
+template<Scalar T>
+struct KernelArgs {
+    const T* const* vecs = nullptr;
+    const std::size_t* sizes = nullptr;
+    std::size_t count = 0;
+    std::uint32_t id = 0;
+    std::size_t row = 0;
+    std::uint32_t n = 0, k = 0;
+};
+
+// A kernel op's meaning; see Op::Kernel. Identified by `name` and `vecs`: two definitions with one name and
+// one list of vectors are taken to compute the same thing. `host` gives its value in double, `host_f` in
+// float (the fp32 twin of a device); an arithmetic it has no function for reads NaN. `glsl` is the body of
+// `float <fn>(int n, int k)`, where `{0}`, `{1}`, ... stand for the vectors in `vecs` order and
+// `field_id` and `field_vec_base` are in scope.
+inline constexpr std::size_t kMaxKernelVecs = 16;
+struct KernelDef {
+    std::string name;
+    std::vector<std::string> vecs;
+    std::function<double(const KernelArgs<double>&)> host;
+    std::function<float(const KernelArgs<float>&)> host_f;
+    std::string glsl;
+};
+
 template<Scalar T = double>
 struct FieldOp {
     Op op = Op::Const;
@@ -467,11 +532,16 @@ struct FieldOp {
     // children never has a number in a slot that means "child".
     std::uint32_t k = 0;
 
+    // MatVec: its input count, `n_in`. Zero for every other op.
+    std::uint32_t n_in = 0;
+
     // Gather: the table. Shared for the reason `noise` is.
     std::shared_ptr<const std::vector<Vec<T, 3>>> table;
 
-    // Net: its weights, in `TanhNet`'s order. Shared for the reason `noise` is.
+    // Net: its weights, in `TanhNet`'s order. MatVec: its whole matrix, row-major. Shared for the reason `noise` is.
     std::shared_ptr<const std::vector<T>> weights;
+    // Kernel: its definition; see Op::Kernel. Shared for the reason `noise` is.
+    std::shared_ptr<const KernelDef> kernel;
 
     // Opaque leaf. The callable itself, plus what can be known about it
     // without asking the user for a name.
@@ -503,8 +573,11 @@ struct FieldOp {
     // of a field keeps the identity of its leaves.
     std::uint64_t serial = 0;
 
-    // Symbol: the name. Empty for every other op, so it costs a copy of an empty string.
+    // Symbol: the name. MatVec, At: the name of the vector it reads. Empty for every other op, so it costs a copy of
+    // an empty string.
     std::string name;
+    // Sum: the vector whose first entry is the centre; empty for an uncentred sum.
+    std::string name2;
 };
 
 // What a field can read. A surface field reads (u, v) and nothing else;
@@ -512,6 +585,14 @@ struct FieldOp {
 // an instance, the point it started from and the point being coloured.
 // One record rather than a growing argument list, for the reason
 // `MotionEnv` is one.
+// A named vector an evaluation hands the field; see FieldInputs::named.
+template<Scalar T = double>
+struct NamedVec {
+    std::string_view name;
+    const T* data = nullptr;
+    std::size_t size = 0;
+};
+
 template<Scalar T = double>
 struct FieldInputs {
     T u{}, v{};
@@ -519,13 +600,60 @@ struct FieldInputs {
     Vec<T, 3> origin{};
     Vec<T, 3> p{};
     Vec<T, 4> x{};   // a point of spacetime, for a metric; see Op::Coord
+    // The vectors the root reads by name (`At`, `MatVec`): `named_count` records, each a name and its numbers.
+    // A name that is not among them reads NaN, as an unbound symbol does.
+    const NamedVec<T>* named = nullptr;
+    std::size_t named_count = 0;
+
+    // The one vector a root reads by no name in particular: the first program built this way took a
+    // single vector, and its checks still pass one. A named one wins.
+    const T* vec = nullptr;
+    std::size_t vec_size = 0;
+    // Which row of a scan the vectors are on: a kernel or a Sum reads it as the head, as `field_vec_base` on a device.
+    std::size_t vec_row = 0;
+
+    // The numbers of the vector called `name`, and how many there are; (nullptr, 0) when there is none.
+    constexpr std::pair<const T*, std::size_t> vector(std::string_view name) const {
+        for (std::size_t i = 0; i < named_count; ++i)
+            if (name == named[i].name) return {named[i].data, named[i].size};
+        return {vec, vec_size};
+    }
 };
+
+// A kernel op's value at an evaluation: its vectors looked up by name, its host function for this arithmetic.
+// An arithmetic it has no function for, and a vector the evaluation lacks, read NaN, as an unbound symbol does.
+template<Scalar T>
+T run_kernel(const KernelDef& def, const FieldInputs<T>& in, std::uint32_t n, std::uint32_t k) {
+    const T nan = T(std::numeric_limits<double>::quiet_NaN());
+    if constexpr (std::is_same_v<T, double> || std::is_same_v<T, float>) {
+        const auto& fn = [&]() -> const auto& {
+            if constexpr (std::is_same_v<T, double>) return def.host; else return def.host_f;
+        }();
+        if (!fn || def.vecs.size() > kMaxKernelVecs) return nan;
+        std::array<const T*, kMaxKernelVecs> v{};
+        std::array<std::size_t, kMaxKernelVecs> size{};
+        for (std::size_t q = 0; q < def.vecs.size(); ++q) {
+            std::tie(v[q], size[q]) = in.vector(def.vecs[q]);
+            if (!v[q]) return nan;
+        }
+        return fn(KernelArgs<T>{v.data(), size.data(), def.vecs.size(), in.id, in.vec_row, n, k});
+    } else {
+        return nan;
+    }
+}
+
 
 // Reaches into a Field's pool so a test can assemble one the public
 // builders cannot: with an op nothing reads, or with equal ops left in.
 // Declared here, defined only where it is used.
 template<Scalar T>
 struct FieldPoolAccess;
+
+// `Op::MatVec`'s `k` when the row is the caller's: a layer as one op, the row the instance's index
+// (`FieldInputs::id`, `field_id` in a module), so a kernel of a layer is one function whatever its width.
+// `matvec` writes one row and a program is one function a row; this form is the one a kernel wants, because
+// the code a shader carries is its price on a device whose instruction cache is small.
+inline constexpr std::uint32_t kMatVecRow = 0xFFFFFFFFu;
 
 template<Scalar T = double>
 class Field {
@@ -602,6 +730,102 @@ public:
         f.ops_.clear();
         f.push(Op::Symbol);
         f.ops_.back().name = std::move(name);
+        return f;
+    }
+
+    // One row of a dense layer over the named vector; see Op::MatVec. `weights` holds the whole
+    // matrix, row-major, rows * n_in numbers.
+    static Result<Field> matvec(std::string vec, std::uint32_t n_in, std::uint32_t row,
+                                std::shared_ptr<const std::vector<T>> weights) {
+        if (!weights || n_in == 0 || weights->size() % n_in != 0 || row >= weights->size() / n_in)
+            return std::unexpected(Error(ErrorCode::InvalidArgument, std::format(
+                "matvec: row {} of a matrix with {} weights and {} inputs; the weights are rows x inputs, row-major",
+                row, weights ? weights->size() : 0, n_in)));
+        Field f;
+        f.ops_.clear();
+        f.push(Op::MatVec);
+        f.ops_.back().k = row;
+        f.ops_.back().n_in = n_in;
+        f.ops_.back().name = std::move(vec);
+        f.ops_.back().weights = std::move(weights);
+        return f;
+    }
+
+    // The whole layer, one row a caller: the row is the instance's index, so one program of C channels is one
+    // function and not C of them (see kMatVecRow). `weights` holds the matrix as `matvec`'s does; it is stored
+    // transposed, inputs x rows, because a warp reads one weight a row at one step of the loop and the rows of a
+    // thread's step are then consecutive numbers -- measured 0.135 against 0.017 ms a 96 x 96 layer on 64 rows
+    // (a shape probe outside this repository).
+    static Result<Field> matvec_rows(std::string vec, std::uint32_t n_in,
+                                     std::shared_ptr<const std::vector<T>> weights) {
+        if (!weights || n_in == 0 || weights->size() % n_in != 0)
+            return std::unexpected(Error(ErrorCode::InvalidArgument, std::format(
+                "matvec_rows: {} weights and {} inputs; the weights are rows x inputs, row-major",
+                weights ? weights->size() : 0, n_in)));
+        const std::size_t rows = weights->size() / n_in;
+        auto t = std::make_shared<std::vector<T>>(weights->size());
+        for (std::size_t r = 0; r < rows; ++r)
+            for (std::size_t c = 0; c < n_in; ++c) (*t)[c * rows + r] = (*weights)[r * n_in + c];
+        Field f;
+        f.ops_.clear();
+        f.push(Op::MatVec);
+        f.ops_.back().k = kMatVecRow;
+        f.ops_.back().n_in = n_in;
+        f.ops_.back().name = std::move(vec);
+        f.ops_.back().weights = std::move(t);
+        return f;
+    }
+
+    // The vector's entry at the instance's index; see Op::At.
+    static Field at(std::string vec) {
+        Field f;
+        f.ops_.clear();
+        f.push(Op::At);
+        f.ops_.back().name = std::move(vec);
+        return f;
+    }
+
+    // The vector's entry for the head of a per-channel op: the row `vec_row` and the instance `id` place a
+    // channel of N a head, and the value read is the head's -- what a `Sum` over that head wrote: `(vec_row + id) / n_in`.
+    static Field at_head(std::string vec, std::uint32_t n_in) {
+        Field f = at(std::move(vec));
+        f.ops_[0].k = 1;
+        f.ops_[0].n_in = n_in;
+        return f;
+    }
+
+    // A parameter vector's entry at the instance's index; see Op::Pick.
+    static Field pick(std::shared_ptr<const std::vector<T>> weights) {
+        Field f;
+        f.ops_.clear();
+        f.push(Op::Pick);
+        f.ops_.back().weights = std::move(weights);
+        return f;
+    }
+
+    // A kernel op with its two parameters; see Op::Kernel.
+    static Result<Field> kernel(std::shared_ptr<const KernelDef> def, std::uint32_t n_in, std::uint32_t k = 0) {
+        if (!def || def->name.empty() || def->vecs.size() > kMaxKernelVecs)
+            return std::unexpected(Error(ErrorCode::InvalidArgument, std::format(
+                "kernel: a definition needs a name and at most {} vectors", kMaxKernelVecs)));
+        Field f;
+        f.ops_.clear();
+        f.push(Op::Kernel);
+        f.ops_.back().k = k;
+        f.ops_.back().n_in = n_in;
+        f.ops_.back().kernel = std::move(def);
+        return f;
+    }
+
+    // A reduction over the vector called `vec`; see Op::Sum. With `centre` the sum of squared distances from
+    // the first entry of the vector called `centre`, without it the plain sum.
+    static Field sum(std::string vec, std::uint32_t n_in, std::string centre = {}) {
+        Field f;
+        f.ops_.clear();
+        f.push(Op::Sum);
+        f.ops_.back().name = std::move(vec);
+        f.ops_.back().name2 = std::move(centre);
+        f.ops_.back().n_in = n_in;
         return f;
     }
 
@@ -1029,35 +1253,7 @@ public:
                 if (k > 0) rec.push_back(num[n.a]);
                 if (k > 1) rec.push_back(num[n.b]);
                 if (k > 2) rec.push_back(num[n.c]);
-                switch (n.op) {
-                    case Op::Const:
-                        rec.push_back(bits_of(n.value));
-                        break;
-                    case Op::Noise:
-                        if (!n.noise) return false;
-                        for (auto byte : n.noise->permutation()) rec.push_back(byte);
-                        break;
-                    case Op::Gather:
-                        if (!n.table) return false;
-                        rec.push_back(n.table->size());
-                        for (const auto& p : *n.table)
-                            for (std::size_t j = 0; j < 3; ++j) rec.push_back(bits_of(p[j]));
-                        break;
-                    case Op::Net:
-                        if (!n.weights) return false;
-                        rec.push_back(n.weights->size());
-                        for (const auto& w : *n.weights) rec.push_back(bits_of(w));
-                        break;
-                    case Op::Opaque:
-                        if (n.serial == 0) return false;
-                        rec.push_back(n.serial);
-                        break;
-                    case Op::Symbol:
-                        rec.push_back(n.name.size());
-                        for (unsigned char ch : n.name) rec.push_back(ch);
-                        break;
-                    default: break;
-                }
+                if (!describe(n, [&](std::uint64_t w) { rec.push_back(w); })) return false;
                 // An op equal to one already numbered is that one, so the
                 // description does not depend on whether equal ops were
                 // merged when the field was built.
@@ -1101,36 +1297,7 @@ private:
         if (k > 1) h = detail::id_mix(h, ids_[n.b]);
         if (k > 2) h = detail::id_mix(h, ids_[n.c]);
         h = detail::id_mix(h, n.k);
-        switch (n.op) {
-            case Op::Const:
-                h = detail::id_mix(h, bits_of(n.value));
-                break;
-            case Op::Noise:
-                if (n.noise)
-                    for (auto byte : n.noise->permutation()) h = detail::id_mix(h, byte);
-                break;
-            case Op::Gather:
-                if (n.table) {
-                    h = detail::id_mix(h, n.table->size());
-                    for (const auto& p : *n.table)
-                        for (std::size_t j = 0; j < 3; ++j) h = detail::id_mix(h, bits_of(p[j]));
-                }
-                break;
-            case Op::Net:
-                if (n.weights) {
-                    h = detail::id_mix(h, n.weights->size());
-                    for (const auto& w : *n.weights) h = detail::id_mix(h, bits_of(w));
-                }
-                break;
-            case Op::Opaque:
-                h = detail::id_mix(h, n.serial);
-                break;
-            case Op::Symbol:
-                h = detail::id_mix(h, n.name.size());
-                for (unsigned char ch : n.name) h = detail::id_mix(h, ch);
-                break;
-            default: break;
-        }
+        describe(n, [&](std::uint64_t w) { h = detail::id_mix(h, w); });
         return detail::id_finish(h);
     }
 
@@ -1173,6 +1340,109 @@ private:
         }
     }
 
+    // ── What an op is beyond its children and `k` ──────────────────────
+    //
+    // One description an op's kind names, read by all four places that must agree on when two ops are one:
+    // `canonical_key`, `content_id`, the consing hash and its equality. A part named here is read by each of them
+    // or by none, so a field one of them forgets -- a Sum's length once was -- cannot happen per place.
+    enum IdPart : unsigned {
+        kValue = 1, kNIn = 2, kName = 4, kName2 = 8, kWeights = 16, kTable = 32, kNoise = 64, kSerial = 128, kKernel = 256,
+    };
+    static constexpr unsigned id_parts(Op o) {
+        switch (o) {
+            case Op::Const:  return kValue;
+            case Op::Symbol: return kName;
+            case Op::At:     return kNIn | kName;
+            case Op::Sum:    return kNIn | kName | kName2;
+            case Op::Pick:   return kWeights;
+            case Op::MatVec: return kNIn | kWeights | kName;
+            case Op::Net:    return kWeights;
+            case Op::Kernel: return kNIn | kKernel;
+            case Op::Noise:  return kNoise;
+            case Op::Gather: return kTable;
+            case Op::Opaque: return kSerial;
+            default:         return 0;
+        }
+    }
+
+    // The hash reads at most this many words of an array: equal arrays share their first words, and equality reads them whole.
+    static constexpr std::size_t kHashWords = 32;
+
+    // The op's parts as words to `put`, a text or an array preceded by its length; at most `cap` words of an array.
+    // False when a part has no exact description: weights, a table, a noise or a kernel missing, a leaf with no serial.
+    template<class Put>
+    static bool describe(const FieldOp<T>& n, Put&& put, std::size_t cap = SIZE_MAX) {
+        const unsigned p = id_parts(n.op);
+        bool exact = true;
+        const auto text = [&](const std::string& t) { put(t.size()); for (unsigned char ch : t) put(ch); };
+        if (p & kValue) put(bits_of(n.value));
+        if (p & kNIn) put(n.n_in);
+        if (p & kName) text(n.name);
+        if (p & kName2) text(n.name2);
+        if (p & kWeights) {
+            if (!n.weights) exact = false;
+            else {
+                put(n.weights->size());
+                for (std::size_t i = 0; i < n.weights->size() && i < cap; ++i) put(bits_of((*n.weights)[i]));
+            }
+        }
+        if (p & kTable) {
+            if (!n.table) exact = false;
+            else {
+                put(n.table->size());
+                for (std::size_t i = 0; i < n.table->size() && 3 * i < cap; ++i)
+                    for (std::size_t j = 0; j < 3; ++j) put(bits_of((*n.table)[i][j]));
+            }
+        }
+        if (p & kNoise) {
+            if (!n.noise) exact = false;
+            else {
+                const auto& perm = n.noise->permutation();
+                for (std::size_t i = 0; i < perm.size() && i < cap; ++i) put(perm[i]);
+            }
+        }
+        if (p & kSerial) {
+            put(n.serial);
+            exact = exact && n.serial != 0;
+        }
+        if (p & kKernel) {
+            if (!n.kernel) exact = false;
+            else {
+                text(n.kernel->name);
+                put(n.kernel->vecs.size());
+                for (const auto& v : n.kernel->vecs) text(v);
+            }
+        }
+        return exact;
+    }
+
+    // Whether two ops of one kind have equal parts; a shared array is equal without reading it.
+    static bool same_parts(const FieldOp<T>& n, const FieldOp<T>& e) {
+        const unsigned p = id_parts(n.op);
+        const auto same_array = [](const auto& x, const auto& y, auto&& same) {
+            if (x == y) return true;
+            if (!x || !y || x->size() != y->size()) return false;
+            for (std::size_t i = 0; i < x->size(); ++i)
+                if (!same((*x)[i], (*y)[i])) return false;
+            return true;
+        };
+        if ((p & kValue) && !same_number(n.value, e.value)) return false;
+        if ((p & kNIn) && n.n_in != e.n_in) return false;
+        if ((p & kName) && n.name != e.name) return false;
+        if ((p & kName2) && n.name2 != e.name2) return false;
+        if ((p & kWeights) && !same_array(n.weights, e.weights, same_number)) return false;
+        if ((p & kTable) && !same_array(n.table, e.table, [](const Vec<T, 3>& x, const Vec<T, 3>& y) {
+                return same_number(x[0], y[0]) && same_number(x[1], y[1]) && same_number(x[2], y[2]);
+            })) return false;
+        if ((p & kNoise) && n.noise != e.noise && (!n.noise || !e.noise || n.noise->permutation() != e.noise->permutation()))
+            return false;
+        if ((p & kSerial) && n.serial != e.serial) return false;
+        if ((p & kKernel) && n.kernel != e.kernel &&
+            (!n.kernel || !e.kernel || n.kernel->name != e.kernel->name || n.kernel->vecs != e.kernel->vecs))
+            return false;
+        return true;
+    }
+
     static std::uint64_t mix(std::uint64_t h, std::uint64_t x) {
         h = (h ^ x) * 0x9e3779b97f4a7c15ull;
         return h ^ (h >> 32);
@@ -1186,23 +1456,7 @@ private:
         if (k > 1) h = mix(h, key.b);
         if (k > 2) h = mix(h, key.c);
         h = mix(h, n.k);
-        if (n.op == Op::Const) h = mix(h, bits_of(n.value));
-        if (n.op == Op::Symbol)
-            for (unsigned char ch : n.name) h = mix(h, ch);
-        if (n.op == Op::Noise) {
-            std::uint64_t w[4];
-            std::memcpy(w, n.noise->permutation().data(), sizeof w);
-            for (auto x : w) h = mix(h, x);
-        }
-        if (n.op == Op::Gather) {
-            h = mix(h, n.table->size());
-            if (!n.table->empty())
-                for (std::size_t j = 0; j < 3; ++j) h = mix(h, bits_of((*n.table)[0][j]));
-        }
-        if (n.op == Op::Net) {
-            h = mix(h, n.weights->size());
-            for (const auto& w : *n.weights) h = mix(h, bits_of(w));
-        }
+        describe(n, [&](std::uint64_t w) { h = mix(h, w); }, kHashWords);
         return h;
     }
 
@@ -1212,31 +1466,7 @@ private:
         const auto k = arity(n.op);
         if ((k > 0 && key.a != e.a) || (k > 1 && key.b != e.b) || (k > 2 && key.c != e.c))
             return false;
-        switch (n.op) {
-            case Op::Const:
-                return same_number(n.value, e.value);
-            case Op::Symbol:
-                return n.name == e.name;
-            case Op::Noise:
-                return n.noise == e.noise || n.noise->permutation() == e.noise->permutation();
-            case Op::Gather: {
-                if (n.table == e.table) return true;
-                if (n.table->size() != e.table->size()) return false;
-                for (std::size_t i = 0; i < n.table->size(); ++i)
-                    for (std::size_t j = 0; j < 3; ++j)
-                        if (!same_number((*n.table)[i][j], (*e.table)[i][j])) return false;
-                return true;
-            }
-            case Op::Net: {
-                if (n.weights == e.weights) return true;
-                if (n.weights->size() != e.weights->size()) return false;
-                for (std::size_t i = 0; i < n.weights->size(); ++i)
-                    if (!same_number((*n.weights)[i], (*e.weights)[i])) return false;
-                return true;
-            }
-            default:
-                return true;
-        }
+        return same_parts(n, e);
     }
 
     static Key key_of(const FieldOp<T>& n) { return Key{&n, n.a, n.b, n.c}; }
@@ -1345,6 +1575,41 @@ private:
                 case Op::Exp:    { using std::exp; s[i] = exp(s[n.a]); break; }
                 case Op::Opaque: s[i] = n.fn(in.u, in.v); break;
                 case Op::Coord:  s[i] = in.x[n.k]; break;
+                case Op::At: {
+                    const auto [v, size] = in.vector(n.name);
+                    const std::size_t at = n.k ? (in.vec_row + in.id) / n.n_in : in.id;   // a head's value, or the instance's entry
+                    s[i] = v && at < size ? v[at] : unbound();
+                    break;
+                }
+                case Op::Pick: s[i] = n.weights && in.id < n.weights->size() ? (*n.weights)[in.id] : unbound(); break;
+                case Op::Sum: {
+                    const auto [x, size] = in.vector(n.name);
+                    const auto [c, csize] = in.vector(n.name2);
+                    const std::size_t base = in.vec_row * n.n_in;
+                    const bool centred = !n.name2.empty();
+                    if (!x || base + n.n_in > size || (centred && (!c || in.vec_row >= csize))) { s[i] = unbound(); break; }
+                    const T m = centred ? c[in.vec_row] : T{};
+                    T acc{};
+                    for (std::uint32_t j = 0; j < n.n_in; ++j) acc = acc + (centred ? (x[base + j] - m) * (x[base + j] - m) : x[base + j]);
+                    s[i] = acc;
+                    break;
+                }
+                case Op::Kernel: s[i] = n.kernel ? run_kernel(*n.kernel, in, n.n_in, n.k) : unbound(); break;
+                case Op::MatVec: {
+                    const auto [v, size] = in.vector(n.name);
+                    if (!v || size < n.n_in) { s[i] = unbound(); break; }
+                    T acc{};
+                    const auto& w = *n.weights;
+                    if (n.k == kMatVecRow) {   // the row is the instance's, and the matrix is stored transposed
+                        const std::size_t rows = w.size() / n.n_in, row = in.id;
+                        if (row >= rows) { s[i] = unbound(); break; }   // past the rows, as At past its vector
+                        for (std::uint32_t j = 0; j < n.n_in; ++j) acc = acc + w[std::size_t(j) * rows + row] * v[j];
+                    } else {
+                        for (std::uint32_t j = 0; j < n.n_in; ++j) acc = acc + w[std::size_t(n.k) * n.n_in + j] * v[j];
+                    }
+                    s[i] = acc;
+                    break;
+                }
                 case Op::Symbol: s[i] = unbound(); break;
                 case Op::Abs:    { using std::abs; s[i] = abs(s[n.a]); break; }
                 case Op::Net: {
@@ -1355,6 +1620,15 @@ private:
             }
         }
         return s[ops_.size() - 1];
+    }
+
+    // A kernel op's identity in names: its own, then its vectors', in order.
+    static std::vector<const std::string*> kernel_names(const FieldOp<T>& n) {
+        std::vector<const std::string*> out;
+        if (!n.kernel) return out;
+        out.push_back(&n.kernel->name);
+        for (const auto& v : n.kernel->vecs) out.push_back(&v);
+        return out;
     }
 
     static T unbound() {

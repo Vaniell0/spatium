@@ -140,6 +140,14 @@ inline Spelled spell_op(const FieldOp<double>& n, const std::vector<Spelled>& at
         case Op::U:      return {tex ? name_latex(u) : u};
         case Op::V:      return {tex ? name_latex(v) : v};
         case Op::Symbol: return {tex ? name_latex(n.name) : n.name};
+        case Op::MatVec: {
+            const std::string row = n.k == kMatVecRow ? std::string("\\mathrm{id}") : std::to_string(n.k);
+            return {tex ? std::format("W_{{{}}}\\cdot {}", row, name_latex(n.name)) : std::format("W[{}].{}", row, n.name)};
+        }
+        case Op::At:   return {tex ? std::format("{}_{{\\mathrm{{id}}}}", name_latex(n.name)) : std::format("{}[id]", n.name)};
+        case Op::Pick: return {tex ? std::string("p_{\\mathrm{id}}") : std::string("p[id]")};
+        case Op::Kernel: return {n.kernel ? n.kernel->name : std::string("kernel")};
+        case Op::Sum:  return {n.name2.empty() ? std::format("\\sum_{{}} {}", n.name) : std::format("\\sum_{{}} ({} - \\bar{{}})^2", n.name, n.name)};
         case Op::Add: {
             // a + (-c) is a - c to the last bit, and reads as one
             const auto& b = arg(n.b);

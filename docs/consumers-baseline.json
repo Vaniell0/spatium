@@ -70,7 +70,6 @@
 "io/field.hpp: is_binary",
 "io/field.hpp: is_unary",
 "io/field_glsl.hpp: GlslPlacement",
-"io/field_glsl.hpp: emit_scalar_into",
 "io/field_glsl.hpp: field_fade",
 "io/field_glsl.hpp: field_gather",
 "io/field_glsl.hpp: field_grad",
