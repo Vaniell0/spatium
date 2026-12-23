@@ -248,3 +248,12 @@ endif()
 include(CTest)
 include(Catch)
 catch_discover_tests(spatium_tests)
+
+# What the documentation names is in the tree (docs_check.cpp): files from the root, include/spatium/ or the document's
+# directory, folders, and backticked names against the identifiers of the code; docs/doc-names.tsv holds the reasons
+# and the stale names not yet rewritten. And CLAUDE.md's Directory layout names every directory of include/spatium/.
+add_executable(docs_check docs_check.cpp)
+target_compile_features(docs_check PRIVATE cxx_std_23)
+add_test(NAME docs_names_resolve COMMAND docs_check ${CMAKE_SOURCE_DIR})
+add_test(NAME claude_md_layout COMMAND docs_check ${CMAKE_SOURCE_DIR} --layout)
+set_tests_properties(docs_names_resolve claude_md_layout PROPERTIES LABELS docs)

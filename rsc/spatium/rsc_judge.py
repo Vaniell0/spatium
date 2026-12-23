@@ -166,7 +166,7 @@ def judge(branch, base, task):
 
     t = time.time()
     prepare(branch)
-    code, out, err = sh(["taskset", "-c", CPUS, "ninja", "-C", str(BUILD), "-j", JOBS, "spatium_tests"], TREE)
+    code, out, err = sh(["taskset", "-c", CPUS, "ninja", "-C", str(BUILD), "-j", JOBS, "spatium_tests", "docs_check"], TREE)
     if not step("builds", code == 0, (out + err)[-1500:] if code else "spatium_tests", t):
         return steps
 
@@ -210,7 +210,7 @@ def judge(branch, base, task):
 
     t = time.time()
     failed = []
-    for cmd in (["python3", "scripts/gen_roadmap.py", "--check"], ["python3", "scripts/check_doc_file_refs.py"],
+    for cmd in (["python3", "scripts/gen_roadmap.py", "--check"], [str(BUILD / "tests" / "docs_check"), str(TREE)],
                 ["python3", "scripts/gen_capabilities.py", "--check"], ["python3", "scripts/gen_consumers.py", "--check"]):
         code, out, err = sh(cmd, TREE)
         if code:

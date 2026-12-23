@@ -1,0 +1,248 @@
+# Names the documentation may use with nothing behind them in the tree, each with its reason and where it holds
+# (name<TAB>reason[<TAB>scope]: no scope = the records only -- roadmap entries, history, findings; `anywhere`; or pages
+# separated by commas, beside the records), and names known stale and not yet rewritten (stale<TAB>document<TAB>name),
+# which may only go. Read by tests/docs_check.cpp.
+dimensions.md	folded into tests/test_dimension_theorems.cpp 2026-10-06 (it only repeated that test's header); ROADMAP's history entries name it
+capabilities.md	split into docs/capabilities/<domain>.md 2026-10-07 (one shared generated table conflicted at every merge); the roadmap entry naming it records the split
+CHANGELOG.md	deleted by the 2026-08-26 audit; the entry naming it records the deletion
+blackhole_gr_demo.cpp	deleted 2026-09-26, replaced by blackhole_live.cpp; ROADMAP's history entries name it
+parameter_free.hpp	deleted 2026-12-11 with LayerDoG, MuonDoG and PolyAverage; the roadmap entry naming it records the deletion
+gen_graph.py	replaced 2026-12-11 by gen_graph.cpp, which the build compiles; the roadmap entries naming it record what it did
+rsc_find.py	replaced 2026-12-11 by rsc_find.cpp and find.hpp, compiled by the build; the roadmap entries naming it record what it did
+emit.py	replaced 2026-12-11 by find.hpp, which writes the routes; the roadmap entries naming it record what it did
+test_rsc_find.py	replaced 2026-12-11 by tests/test_rsc_find.cpp; the roadmap entries naming it record what it did
+blackhole_demo.cpp	deleted 2026-09-26, replaced by blackhole_live.cpp; ROADMAP's history entries name it
+test_block_b_finish.cpp	never existed; ROADMAP's correction entry names it to say so
+test_block_c_close.cpp	never existed; ROADMAP's correction entry names it to say so
+test_block_d_start.cpp	never existed; ROADMAP's correction entry names it to say so
+table.cpp	never existed; ROADMAP's corrected table-renderer entry names the old wrong path
+derive_christoffel.py	removed 2026-10-30 with gpu/; ROADMAP's history entries name it
+geodesic_kernel.cu	removed 2026-10-30 with gpu/; ROADMAP's history entries name it
+verify_cuda_render.cpp	removed 2026-10-30 with gpu/; ROADMAP's history entries name it
+kerr_render_kernel.cu	removed 2026-10-30 with gpu/; ROADMAP's history entries name it
+render_4k_frame.cpp	removed 2026-10-30 with gpu/; ROADMAP's history entries name it
+schwarzschild_render_kernel.cu	removed 2026-10-30 with gpu/; ROADMAP's history entries name it
+test_ipc_toolkit.cpp	removed 2026-10-21 with the ipc-toolkit dependency, tag ipc-toolkit-final
+build_info.hpp	removed 2026-10-20, tag rsc-prototype-final
+base_task.hpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+custom_layer.hpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+describe.hpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+toy_search.hpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+embedded_base.hpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+task.hpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+tier1_ops.hpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+train.hpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+dispatch_cost.cpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+embed_checkpoint.py	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+supervised_vs_reinforce.cpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+test_rsc_base.cpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+test_rsc_dispatcher.cpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+test_rsc_geodesic.cpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+test_rsc_integrator.cpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+test_rsc_mesh.cpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+test_rsc_precision.cpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+test_rsc_train.cpp	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final; rsc/README.md describes it
+embedded_base_data.hpp	removed 2026-10-20, tag rsc-prototype-final
+ccd_chooser_tree.hpp	removed 2026-10-20, tag rsc-prototype-final
+ccd_ops.hpp	removed 2026-10-20, tag rsc-prototype-final
+ccd_policy.cpp	removed 2026-10-20, tag rsc-prototype-final
+ccd_queries.hpp	removed 2026-10-20, tag rsc-prototype-final
+ccd_synthesize.cpp	removed 2026-10-20, tag rsc-prototype-final
+chain.hpp	removed 2026-10-20, tag rsc-prototype-final
+checkpoint.hpp	removed 2026-10-20, tag rsc-prototype-final
+comparison_task.hpp	removed 2026-10-20, tag rsc-prototype-final
+dispatcher.hpp	removed 2026-10-20, tag rsc-prototype-final
+distill_tree.cpp	removed 2026-10-20, tag rsc-prototype-final
+explicit_contact_window.cpp	removed 2026-10-20, tag rsc-prototype-final
+geodesic_task.hpp	removed 2026-10-20, tag rsc-prototype-final
+integrator_ops.hpp	removed 2026-10-20, tag rsc-prototype-final
+linear_ops.hpp	removed 2026-10-20, tag rsc-prototype-final
+mesh_collisions.cpp	removed 2026-10-20, tag rsc-prototype-final
+mesh_ops.hpp	removed 2026-10-20, tag rsc-prototype-final
+mesh_task.hpp	removed 2026-10-20, tag rsc-prototype-final
+metric_calibrate.cpp	removed 2026-10-20, tag rsc-prototype-final
+ode_ops.hpp	removed 2026-10-20, tag rsc-prototype-final
+precision_ops.hpp	removed 2026-10-20, tag rsc-prototype-final
+precision_task.hpp	removed 2026-10-20, tag rsc-prototype-final
+registry.hpp	removed 2026-10-20, tag rsc-prototype-final
+rootfind_ops.hpp	removed 2026-10-20, tag rsc-prototype-final
+rootfind_task.hpp	removed 2026-10-20, tag rsc-prototype-final
+search_heuristic.cpp	removed 2026-10-20, tag rsc-prototype-final
+solver_cost.cpp	removed 2026-10-20, tag rsc-prototype-final
+tessellation_error.cpp	removed 2026-10-20, tag rsc-prototype-final
+test_rsc_ccd.cpp	removed 2026-10-20, tag rsc-prototype-final
+test_rsc_chain.cpp	removed 2026-10-20, tag rsc-prototype-final
+test_rsc_linear.cpp	removed 2026-10-20, tag rsc-prototype-final
+train_base.cpp	removed 2026-10-20, tag rsc-prototype-final
+transfer.cpp	removed 2026-10-20, tag rsc-prototype-final
+build_json.hpp	proposed in ROADMAP as the first consumer of function names; not written	anywhere
+micro_wkv.py	lives in the noesis repository, not this one	anywhere
+muon.py	the reference Muon optimizer, github.com/KellerJordan/Muon; read whole for algebra/analysis/optimize.hpp	anywhere
+btRigidBody::applyTorque	Bullet's, the engine the design is set against	anywhere
+copyable_function	the standard library's	anywhere
+__cpp_lib_copyable_function	the standard library's	anywhere
+__cpp_lib_function_ref	the standard library's	anywhere
+_Vector_impl	the standard library's	anywhere
+_GLIBCXX_ASSERTIONS	the standard library's	anywhere
+vulkaninfo	Vulkan's	anywhere
+VK_KHR_ray_query	Vulkan's	anywhere
+shaderFloat64	Vulkan's	anywhere
+wolframscript	Wolfram's command line, the reference a quadrature was held against	anywhere
+workflow	a scope of a GitHub token	anywhere
+PascalCase	a naming style	anywhere
+snake_case	a naming style	anywhere
+uint16	a width written as a type in prose	anywhere
+uint32	a width written as a type in prose	anywhere
+e7e8q	a move in chess notation	anywhere
+exd5	a move in chess notation	anywhere
+J_i	a symbol of a formula	anywhere
+build/	a build directory, made by cmake -B	anywhere
+build-release/	a build directory, made by cmake -B	anywhere
+build-modules/	a build directory, made by cmake -B	anywhere
+site/pkg/	the page's TypeScript compiled by tsc -p web, not tracked	anywhere
+SpatiumConfig.cmake	written at configure time from cmake/SpatiumConfig.cmake.in	anywhere
+vaniell0.github.io/spatium/	the published page's address	anywhere
+publish.sh	replaced by site/bundle.sh and the pages workflow; the entries naming it record what it did
+choose_gated	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+with_cost	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+load_embedded_base	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+feature_mean	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+grade	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+describe_chain	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+Dispatcher	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+semi_implicit_euler	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+rk4	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+yoshida4	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+chainable_ops	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+Registry	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+embedded_base_is_current	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/algebra/README.md
+kSpatiumCommitSha	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/algebra/README.md
+SPATIUM_BUILD_RSC_TOOLS	removed 2026-10-20 with the RSC prototype, tag rsc-prototype-final	docs/roadmap/algebra/README.md
+SPATIUM_IPC_TOOLKIT	removed 2026-10-21 with the ipc-toolkit dependency, tag ipc-toolkit-final	docs/roadmap/physics/README.md,docs/roadmap/algebra/README.md
+SPATIUM_HAS_IPC_TOOLKIT	removed 2026-10-21 with the ipc-toolkit dependency, tag ipc-toolkit-final	docs/roadmap/physics/README.md,docs/roadmap/algebra/README.md
+SPATIUM_CUDA	removed 2026-10-30 with the CUDA kernels of gpu/
+integrate_surface	folded into the one door integrate(f, domain, options); the entries naming it record what it was
+quadrature_checked	folded into the one door integrate(f, domain, options); the entries naming it record what it was
+limit_at_infinity	folded into the one door integrate(f, domain, options); the entries naming it record what it was
+question_document	the name of its day, since renamed; the entries naming it record it
+ask_by_words	the name of its day, since renamed; the entries naming it record it
+emit_value	removed 2026-12-11; the entry naming it records the removal
+Wkv	removed 2026-12-11; the entry naming it records the removal
+evaluate_as	removed 2026-12-11; the entry naming it records the removal
+Pullback	the entry's name for what became pullback_metric
+RoundCap	the history area's record of names since replaced
+FlatCap	the history area's record of names since replaced
+ExtendTo	the history area's record of names since replaced
+Bracketed	named by the 2026-09 audit as it found the code; the audit is a record
+DiscreteSurface	named by the 2026-09 audit as it found the code; the audit is a record
+Erased	named by the 2026-09 audit as it found the code; the audit is a record
+ManifoldCamera	named by the 2026-09 audit as it found the code; the audit is a record
+PseudoRiemannian	named by the 2026-09 audit as it found the code; the audit is a record
+PseudoRiemannianManifold	named by the 2026-09 audit as it found the code; the audit is a record
+to_mesh	named by the 2026-09 audit as it found the code; the audit is a record
+content_hash	named by the 2026-09 audit as it found the code; the audit is a record
+SurfaceWithBoundary	proposed in the area's list of what would be good later; not written	docs/roadmap/document/README.md
+boundary_distance	proposed in the area's list of what would be good later; not written	docs/roadmap/document/README.md
+is_on_boundary	proposed in the area's list of what would be good later; not written	docs/roadmap/document/README.md
+target_type	proposed in the area's list of what would be good later; not written	docs/roadmap/document/README.md
+frozen_	proposed in the area's list of what would be good later; not written	docs/roadmap/document/README.md
+thaw	proposed in the area's list of what would be good later; not written	docs/roadmap/document/README.md
+min_z	proposed in the area's list of what would be good later; not written	docs/roadmap/document/README.md
+include/*_ops.hpp	the RSC prototype's operation tables, removed 2026-10-20, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+*_task.hpp	the RSC prototype's tasks, removed 2026-10-20, tag rsc-prototype-final	docs/roadmap/rsc/README.md
+check_doc_file_refs.py	replaced 2026-12-11 by tests/docs_check.cpp; the entries naming it record what it did	docs/roadmap/lowering/README.md
+check_claude_md_layout.py	replaced 2026-12-11 by docs_check --layout; the entries naming it record what it did	docs/roadmap/tooling/README.md
+NOT_IN_TREE	the earlier check's table of reasons, now docs/doc-names.tsv; the entries naming it record it
+ccd_synthesize	the RSC prototype's tool, removed 2026-10-20, tag rsc-prototype-final
+dispatch_cost	the RSC prototype's tool, removed 2026-10-20, tag rsc-prototype-final
+explicit_contact_window	the RSC prototype's tool, removed 2026-10-20, tag rsc-prototype-final
+blackhole_demo	deleted 2026-09-26, replaced by blackhole_live	docs/roadmap/geometry/README.md
+blackhole_gr_demo	deleted 2026-09-26, replaced by blackhole_live	docs/roadmap/algebra/README.md,docs/roadmap/geometry/README.md
+LayerDoG	removed 2026-12-11 with parameter_free.hpp; the entry naming it records the removal
+MuonDoG	removed 2026-12-11 with parameter_free.hpp; the entry naming it records the removal
+PolyAverage	removed 2026-12-11 with parameter_free.hpp; the entry naming it records the removal
+stale	README.md	SPATIUM_BUILD_RSC_TOOLS
+stale	README.md	cuda
+stale	docs/api-reference.md	VoronoiResult
+stale	docs/architecture.md	camera.hpp
+stale	docs/architecture.md	concepts.hpp
+stale	docs/architecture.md	format.hpp
+stale	docs/architecture.md	geodesic.hpp
+stale	docs/architecture.md	mesh.hpp
+stale	docs/architecture.md	verify.hpp
+stale	docs/capabilities/io.md	obj.hpp/stl.hpp
+stale	docs/capabilities/top-level.md	mesh.hpp
+stale	docs/concept-driven-physics.md	Body<Manifold>
+stale	docs/concept-driven-physics.md	examples/cloth_sphere_probe.cpp
+stale	docs/conventions.md	format.hpp
+stale	docs/conventions.md	is_recognisably_a_placement()
+stale	docs/conventions.md	relativity/
+stale	docs/findings-2026-09.md	geodesic.hpp
+stale	docs/gpu-abi-design.md	spatium_preview
+stale	docs/roadmap/algebra/README.md	flatten_cubic_roots
+stale	docs/roadmap/algebra/README.md	rsc/include/precision_ops.hpp
+stale	docs/roadmap/algebra/README.md	rsc/include/precision_task.hpp
+stale	docs/roadmap/document/README.md	ExtendTo
+stale	docs/roadmap/document/README.md	content_hash
+stale	docs/roadmap/document/README.md	examples/cloth_sphere_probe.cpp
+stale	docs/roadmap/document/README.md	gpu/derive_christoffel.py
+stale	docs/roadmap/document/README.md	is_recognisably_a_placement()
+stale	docs/roadmap/geometry/README.md	camera.hpp
+stale	docs/roadmap/geometry/README.md	rsc/tools/tessellation_error.cpp
+stale	docs/roadmap/geometry/the-materialisers-leave-spaces.md	mesh.hpp
+stale	docs/roadmap/lowering/README.md	geodesic_kernel.cu
+stale	docs/roadmap/lowering/README.md	gpu/verify_cuda_render.cpp
+stale	docs/roadmap/lowering/README.md	kerr_render_kernel.cu
+stale	docs/roadmap/lowering/README.md	klein_demo
+stale	docs/roadmap/lowering/README.md	render_4k_frame.cpp
+stale	docs/roadmap/lowering/README.md	schwarzschild_render_kernel.cu
+stale	docs/roadmap/lowering/README.md	src/io/table.cpp
+stale	docs/roadmap/lowering/README.md	torus_demo
+stale	docs/roadmap/lowering/README.md	viewer_demo
+stale	docs/roadmap/physics/README.md	RigidBody<N,T>
+stale	docs/roadmap/physics/README.md	examples/cloth_sphere_probe.cpp
+stale	docs/roadmap/physics/README.md	tests/test_ipc_toolkit.cpp
+stale	docs/roadmap/physics/ipc-toolkit-is-no-longer-a-dependency.md	README.md
+stale	docs/roadmap/relativity/README.md	examples/blackhole_gr_demo.cpp
+stale	docs/roadmap/relativity/README.md	geodesic.hpp
+stale	docs/roadmap/rsc/README.md	../../../rsc/include/generated/ccd_chooser_tree.hpp
+stale	docs/roadmap/rsc/README.md	chain.hpp
+stale	docs/roadmap/rsc/README.md	geodesic_task.hpp
+stale	docs/roadmap/rsc/README.md	include/comparison_task.hpp
+stale	docs/roadmap/rsc/README.md	include/dispatcher.hpp
+stale	docs/roadmap/rsc/README.md	include/generated/ccd_chooser_tree.hpp
+stale	docs/roadmap/rsc/README.md	integrator_ops.hpp
+stale	docs/roadmap/rsc/README.md	linear_ops.hpp
+stale	docs/roadmap/rsc/README.md	mesh_ops.hpp
+stale	docs/roadmap/rsc/README.md	ode_ops.hpp
+stale	docs/roadmap/rsc/README.md	precision_ops.hpp
+stale	docs/roadmap/rsc/README.md	rootfind_ops.hpp
+stale	docs/roadmap/rsc/README.md	rsc/include/chain.hpp
+stale	docs/roadmap/rsc/README.md	rsc/include/dispatcher.hpp
+stale	docs/roadmap/rsc/README.md	rsc/include/generated/ccd_chooser_tree.hpp
+stale	docs/roadmap/rsc/README.md	rsc/include/linear_ops.hpp
+stale	docs/roadmap/rsc/README.md	rsc/tools/distill_tree.cpp
+stale	docs/roadmap/rsc/README.md	rsc/tools/explicit_contact_window.cpp
+stale	docs/roadmap/rsc/README.md	rsc/tools/mesh_collisions.cpp
+stale	docs/roadmap/rsc/README.md	rsc/tools/search_heuristic.cpp
+stale	docs/roadmap/rsc/README.md	rsc/tools/solver_cost.cpp
+stale	docs/roadmap/rsc/README.md	rsc/tools/transfer.cpp
+stale	docs/roadmap/rsc/README.md	tests/test_rsc_ccd.cpp
+stale	docs/roadmap/rsc/README.md	tests/test_rsc_chain.cpp
+stale	docs/roadmap/rsc/README.md	tools/ccd_synthesize.cpp
+stale	docs/roadmap/rsc/README.md	tools/distill_tree.cpp
+stale	docs/roadmap/rsc/README.md	tools/explicit_contact_window.cpp
+stale	docs/roadmap/rsc/README.md	tools/mesh_collisions.cpp
+stale	docs/roadmap/rsc/README.md	tools/metric_calibrate.cpp
+stale	docs/roadmap/rsc/README.md	tools/supervised_vs_reinforce.cpp
+stale	docs/roadmap/rsc/README.md	tools/toy_search.hpp
+stale	docs/roadmap/rsc/README.md	tools/transfer.cpp
+stale	docs/roadmap/tooling/README.md	CHANGELOG.md
+stale	docs/roadmap/tooling/README.md	FlatCap
+stale	docs/roadmap/tooling/README.md	camera.hpp
+stale	docs/roadmap/tooling/README.md	geodesic.hpp
+stale	docs/roadmap/tooling/README.md	physics/orbital.hpp
+stale	docs/roadmap/tooling/README.md	test_block_b_finish.cpp
+stale	docs/roadmap/tooling/README.md	test_block_c_close.cpp
+stale	docs/roadmap/tooling/README.md	test_block_d_start.cpp
+stale	docs/roadmap/views/small-details-the-owner-named.md	keys.ts

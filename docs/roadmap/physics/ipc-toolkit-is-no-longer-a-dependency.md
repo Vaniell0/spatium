@@ -1,7 +1,7 @@
 ---
 date: 2026-10-21
 title: ipc-toolkit is no longer a dependency; the comparison with it runs out of tree
-files: [CMakeLists.txt, tests/CMakeLists.txt, examples/CMakeLists.txt, scripts/external/ipc_compare/CMakeLists.txt, scripts/external/ipc_compare/cloth_sphere_probe.cpp, scripts/check_doc_file_refs.py, README.md, CLAUDE.md, include/spatium/physics/mechanics/contact.hpp]
+files: [CMakeLists.txt, tests/CMakeLists.txt, examples/CMakeLists.txt, scripts/external/ipc_compare/CMakeLists.txt, scripts/external/ipc_compare/cloth_sphere_probe.cpp, tests/docs_check.cpp, README.md, CLAUDE.md, include/spatium/physics/mechanics/contact.hpp]
 open:
   - scripts/external/ipc_compare/ is not built by CI and was not configured here (it fetches and builds ipc-toolkit's dependency tree); it is carried over unchanged and unverified
   - docs/concept-driven-physics.md and the older ROADMAP entries still describe SPATIUM_IPC_TOOLKIT as live; they are left for the planned rework of the physics docs

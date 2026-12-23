@@ -1,7 +1,7 @@
 ---
 date: 2026-10-30
 title: one GPU path, Vulkan compute from the IR, and the CUDA kernels removed
-files: [docs/gpu.md, docs/gpu-abi-design.md, include/spatium/render/gpu/gpu_scene.hpp, include/spatium/render/gpu/blackhole_glsl.hpp, scripts/check_doc_file_refs.py, CMakeLists.txt, CMakePresets.json, flake.nix]
+files: [docs/gpu.md, docs/gpu-abi-design.md, include/spatium/render/gpu/gpu_scene.hpp, include/spatium/render/gpu/blackhole_glsl.hpp, tests/docs_check.cpp, CMakeLists.txt, CMakePresets.json, flake.nix]
 open:
   - shaders are written for Vulkan compute with std430 buffers; there is no mode for WebGL2, which has neither compute nor storage buffers
 ---
