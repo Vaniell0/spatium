@@ -273,6 +273,12 @@ string render() {
         Json j;
         j.s("id", c.id).s("kind", "concept").s("cpp", c.cpp).s("header", c.header).n("arity", c.arity);
         if (!c.unary) j.raw("unary", "false");
+        if (*c.members) {   // what a type must declare itself to satisfy it
+            string list, m;
+            std::istringstream words(c.members);
+            while (words >> m) list += (list.empty() ? "" : ", ") + Json::str(m);
+            j.raw("members", "[" + list + "]");
+        }
         nodes.push_back(j.done());
     }
     for (const auto& t : types) nodes.push_back(node_of(t));

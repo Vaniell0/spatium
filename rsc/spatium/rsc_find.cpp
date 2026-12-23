@@ -4,16 +4,34 @@
 //   rsc_find --all --check    write nothing; fail if the report or a witness would change (the ctest rsc_find_up_to_date)
 //   rsc_find TYPE OPERATION [--samples N]    one (type, operation), a table with the times
 //   rsc_find --all --energy   the entropy S of what the routes hold (find.hpp `entropy`), as JSON; writes nothing
+//   rsc_find --all --anneal LAWS.ll K [--seed N]   annealing over which member implementations the library keeps
+//                             (rsc/core/anneal.hpp): dropping a member shortens the description by its body's bits in the
+//                             law code's -O0 IR (LAWS.ll, rsc/core/ir_length.hpp) and loses the routes through it; K, the
+//                             facts held, is taken as kept, and a drop that leaves an operation with no agreeing route is
+//                             refused, as is one of a member a concept the type satisfies asks for (graph.json's concept
+//                             "members"). Prints each single drop's dE, dS, t* and the law code's direct callers of the
+//                             member (not through the access point), then what each temperature keeps.
 //
 // The routes are compiled into this program by the build (rsc_find_emit writes them); the report carries calls (the
 // cost), not times, which differ between runs.
+#include <rsc/core/anneal.hpp>
+#include <rsc/core/ir_length.hpp>
+#include <rsc/core/judge.hpp>
 #include <rsc/spatium/find.hpp>
 
+#include <cxxabi.h>
+
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <regex>
+#include <set>
+#include <tuple>
 #include <sstream>
 #include <thread>
 
@@ -68,16 +86,158 @@ void table(const rsc_find::View& g, const rsc_find::Target& t) {
     }
 }
 
+// A demangled name in the graph's spelling: template arguments without their unsigned suffix, the default scalar
+// dropped, no space before a closing bracket -- `spatium::Hyperbolic<2ul, double>::distance(` is `spatium::Hyperbolic<2>::distance(`.
+string graph_spelling(string name) {
+    static const std::regex suffix(R"((\d+)ul\b)"), scalar(R"(, double>)"), space(R"( >)");
+    name = std::regex_replace(name, suffix, "$1");
+    for (string before; before != name;) before = name, name = std::regex_replace(name, scalar, ">");
+    return std::regex_replace(name, space, ">");
+}
+
+int anneal_members(const rsc_find::View& g, const std::vector<rsc_find::Target>& targets, const string& ll, double K, std::uint64_t seed) {
+    rsc::ir::Length L;
+    {
+        std::ifstream in(ll);
+        if (!in) throw std::runtime_error("cannot read " + ll);
+        std::set<string> seen;
+        rsc::ir::add_module(in, "include/spatium/", L, seen);
+    }
+    const double per_instruction = rsc::ir::bits(L) / double(L.instructions);
+    std::map<string, std::size_t> by_name;   // graph spelling of `Class::op(` -> instructions
+    std::map<string, std::set<string>> symbols_of;   // the same -> its symbols
+    std::map<string, string> spelled;   // symbol -> its graph spelling
+    for (const auto& [symbol, n] : L.per_function) {
+        int status = 0;
+        char* d = abi::__cxa_demangle(symbol.c_str(), nullptr, nullptr, &status);
+        if (status != 0 || !d) continue;
+        string name = graph_spelling(d);
+        std::free(d);
+        spelled[symbol] = name;
+        const auto paren = name.find('(');
+        if (paren != string::npos) by_name[name.substr(0, paren + 1)] += n, symbols_of[name.substr(0, paren + 1)].insert(symbol);
+    }
+    // who calls a member by name, not through the access point that would derive it if the member were gone
+    const auto direct_callers = [&](const std::set<string>& targets) {
+        std::set<string> out;
+        for (const auto& [caller, callees] : L.calls)
+            for (const auto& c : callees)
+                if (targets.contains(c) && spelled[caller].find("access_detail::") == string::npos) out.insert(caller);
+        return out;
+    };
+    // the moves: a member a route agrees through, whose body the law code holds
+    std::set<rsc_find::NodeKey> seen_nodes;
+    for (const auto& t : targets)
+        for (const auto& [j, o] : t.outcome)
+            if (o.first == "reference" || o.first == "agrees" || o.first == "witness" || o.first == "independent")
+                for (const auto& n : g.nodes_of(t.routes[j]))
+                    if (std::get<2>(n) == "member") seen_nodes.insert(n);
+    // A move is one member of a class template, whatever its arguments: `Hyperbolic<N>::distance` is one function of the
+    // source for every N, so dropping it drops every instantiation and every route through any of them.
+    struct Part { string name; rsc_find::NodeSet nodes; double bits = 0; std::set<string> symbols, needed_by; std::size_t callers = 0; };
+    std::map<string, Part> grouped;
+    for (const auto& n : seen_nodes) {
+        const string cpp = g.cpp_of(std::get<0>(n));
+        const auto it = cpp.empty() ? by_name.end() : by_name.find(cpp + "::" + std::get<1>(n) + "(");
+        if (it == by_name.end()) continue;
+        const string name = cpp.substr(0, cpp.find('<')) + "::" + std::get<1>(n);
+        auto& p = grouped[name];
+        p.name = name;
+        p.nodes.insert(n);
+        p.bits += double(it->second) * per_instruction;
+        p.symbols.insert(symbols_of[it->first].begin(), symbols_of[it->first].end());
+        for (const auto& c : g.concepts_needing(std::get<0>(n), std::get<1>(n))) p.needed_by.insert(c);
+    }
+    std::vector<Part> parts;
+    for (auto& [name, p] : grouped) {
+        p.callers = direct_callers(p.symbols).size();
+        parts.push_back(std::move(p));
+    }
+    // a member a concept the type satisfies asks for is not a small move: dropping it changes what the type is
+    const auto blocked = [&](std::size_t i) { return !parts[i].needed_by.empty(); };
+    if (parts.empty()) throw std::runtime_error("no member of a route was found in " + ll);
+    const double L0 = rsc::ir::bits(L);
+    const auto dropped_of = [&](const rsc::anneal::State& x) {
+        rsc_find::NodeSet d;
+        for (std::size_t i = 0; i < x.size(); ++i)
+            if (x[i]) d.insert(parts[i].nodes.begin(), parts[i].nodes.end());
+        return d;
+    };
+    const auto energy = [&](const rsc::anneal::State& x) {
+        double l = L0;
+        for (std::size_t i = 0; i < x.size(); ++i)
+            if (x[i]) l -= parts[i].bits;
+        const auto e = rsc_find::entropy(g, targets, dropped_of(x));
+        return std::tuple{rsc::judge::Energy{l, std::size_t(K), e.total()}, e.lost};
+    };
+    const rsc::anneal::State none(parts.size(), false);
+    const auto [e0, lost0] = energy(none);
+    std::printf("law code %.0f bits, %zu functions; K %.0f; S %.3f bits; %zu members of class templates on agreeing routes\n\n", L0,
+                L.functions, K, e0.S, parts.size());
+    std::printf("%-44s %8s %8s %10s %8s %10s  %s\n", "drop alone", "bits", "callers", "dE", "dS", "t*", "");
+    std::vector<double> tau;
+    std::vector<std::pair<double, string>> rows;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        rsc::anneal::State x = none;
+        x[i] = true;
+        const auto [e, lost] = energy(x);
+        const rsc::judge::Move m = rsc::judge::move_of(e0, e);
+        if (!lost && !blocked(i)) tau.push_back(m.tau_star());
+        string why = lost ? "refused: an operation left with no route" : m.when();
+        if (!lost && blocked(i)) {
+            why = "blocked: asked for by";
+            for (const auto& c : parts[i].needed_by) why += " " + c;
+        }
+        char line[512];
+        std::snprintf(line, sizeof line, "%-44s %8.0f %8zu %10.6f %8.3f %10.6f  %s", parts[i].name.c_str(), parts[i].bits,
+                      parts[i].callers, m.dE, m.dS, m.tau_star(), why.c_str());
+        rows.push_back({lost || blocked(i) ? 1e300 : m.tau_star(), line});
+    }
+    std::sort(rows.begin(), rows.end());
+    for (const auto& [t, line] : rows) std::printf("%s\n", line.c_str());
+    auto schedule = rsc::anneal::span_of(tau);
+    schedule.seed = seed;
+    const auto run = rsc::anneal::anneal(parts.size(), none, [&](const auto& x, double t) {
+        const auto [e, lost] = energy(x);
+        return e.E() - t * e.S;
+    }, [&](const auto& x) {
+        for (std::size_t i = 0; i < x.size(); ++i)
+            if (x[i] && blocked(i)) return false;
+        return std::get<1>(energy(x)) == 0;
+    }, schedule);
+    std::printf("\n%12s %5s %10s %8s %12s %7s\n", "t", "kept", "E", "S", "F", "taken");
+    std::size_t prev = parts.size();
+    for (const auto& level : run) {
+        const auto [e, lost] = energy(level.state);
+        const std::size_t kept = std::size_t(std::ranges::count(level.state, false));
+        std::printf("%12.6g %5zu %10.6f %8.3f %12.6f %6.1f%%", level.t, kept, e.E(), e.S, level.F,
+                    100.0 * double(level.taken) / double(std::max<std::size_t>(1, level.proposed - level.refused)));
+        if (kept != prev) {
+            std::printf("   dropped:");
+            for (std::size_t i = 0; i < parts.size(); ++i)
+                if (level.state[i]) std::printf(" %s", parts[i].name.c_str());
+        }
+        std::printf("\n");
+        prev = kept;
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
     bool all = false, check = false, energy = false;
+    string anneal_ll;
+    double anneal_k = 0;
+    std::uint64_t seed = 1;
     std::size_t samples = rsc_find::default_samples;
     std::vector<string> positional;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--all")) all = true;
         else if (!std::strcmp(argv[i], "--check")) check = true;
         else if (!std::strcmp(argv[i], "--energy")) energy = true;
+        else if (!std::strcmp(argv[i], "--anneal") && i + 2 < argc) anneal_ll = argv[++i], anneal_k = std::stod(argv[++i]);
+        else if (!std::strcmp(argv[i], "--seed") && i + 1 < argc) seed = std::stoull(argv[++i]);
         else if (!std::strcmp(argv[i], "--samples") && i + 1 < argc) samples = std::stoul(argv[++i]);
         else positional.emplace_back(argv[i]);
     }
@@ -101,6 +261,7 @@ int main(int argc, char** argv) try {
     auto [targets, skipped] = rsc_find::targets_of(g, listed);
     run(targets, samples);
     const auto witnesses = rsc_find::classify(g, targets);
+    if (!anneal_ll.empty()) return anneal_members(g, targets, anneal_ll, anneal_k, seed);
     if (energy) {
         const auto e = rsc_find::entropy(g, targets);
         std::printf("{\"S\": %.6f, \"variety\": %.6f, \"gain\": %.6f, \"targets\": %zu, \"routes\": %zu}\n", e.total(), e.variety, e.gain,

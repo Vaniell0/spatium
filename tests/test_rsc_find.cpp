@@ -123,3 +123,20 @@ TEST_CASE("rsc_find: the entropy of the routes counts distinct agreeing ones and
     CHECK(e.routes == 2);
     CHECK(e.gain == 0);
 }
+
+TEST_CASE("rsc_find: a member a satisfied concept asks for is named, one it does not is free", "[rsc][find][anneal]") {
+    const auto g = rsc_find::View::parse(R"({"version": 1,
+      "nodes": [
+        {"id": "MetricSpace", "kind": "concept", "cpp": "spatium::MetricSpace", "header": "core/concepts.hpp", "arity": 1, "members": ["distance"]},
+        {"id": "Distanced", "kind": "concept", "cpp": "spatium::spaces::Distanced", "header": "core/access.hpp", "arity": 1},
+        {"id": "S", "kind": "type", "cell": "connectivity::S2", "cpp": "spatium::Sphere<2>"},
+        {"id": "T", "kind": "type", "cell": "connectivity::S2", "cpp": "spatium::Torus"}],
+      "edges": [
+        {"kind": "satisfies", "from": "S", "to": "MetricSpace"}, {"kind": "satisfies", "from": "S", "to": "Distanced"},
+        {"kind": "satisfies", "from": "T", "to": "Distanced"}]})");
+    CHECK(g.concepts_needing("S", "distance") == std::vector<std::string>{"MetricSpace"});
+    CHECK(g.cpp_of("S") == "spatium::Sphere<2>");
+    // the case it must fail: a type that is only Distanced may lose its member; a member no concept names is free
+    CHECK(g.concepts_needing("T", "distance").empty());
+    CHECK(g.concepts_needing("S", "log_map").empty());
+}
