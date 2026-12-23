@@ -36,12 +36,11 @@ DOCS_ONLY = [
 ]
 
 # What the matrix cells read: probes.hpp includes only algebra/, core/ and spaces/ (and the
-# export macro), the generator compiles them itself, and the compiler comes from the flake.
+# export macro), the generator (tests/connectivity/) compiles them itself, and the compiler comes from the flake.
 MATRIX_INPUTS = [
     r"^include/spatium/(core|algebra|spaces)/",
     r"^include/spatium/_export_macro\.hpp$",
     r"^tests/connectivity/",
-    r"^scripts/gen_connectivity\.py$",
     r"^docs/connectivity\.md$",
     r"^CMakeLists\.txt$",
     r"^cmake/",
@@ -60,7 +59,6 @@ RSC_INPUTS = [
     r"^tests/connectivity/",
     r"^tests/symmetry/(pair|rsc_pair_support)\.hpp$",   # what the finder's runs and the witness pairs are built on
     r"^tests/symmetry/pairs/rsc_",                       # the witness pairs it writes
-    r"^scripts/gen_connectivity\.py$",
     r"^CMakeLists\.txt$",
     r"^cmake/",
     r"^flake\.(nix|lock)$",
@@ -101,7 +99,7 @@ def selftest():
         (["tests/test_rsc_graph.cpp"], (True, False, False)),
         (["rsc/README.md"], (False, False, False)),
         (["scripts/gen_roadmap.py"], (False, False, False)),
-        (["scripts/gen_connectivity.py"], (True, True, True)),
+        (["tests/connectivity/gen_connectivity.cpp"], (True, True, True)),
         (["rsc/core/graph.hpp"], (True, False, True)),
         (["rsc/spatium/graph.json"], (True, False, True)),
         (["rsc/spatium/gen_graph.cpp", "rsc/README.md"], (True, False, True)),

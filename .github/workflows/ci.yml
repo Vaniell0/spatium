@@ -146,10 +146,21 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      # Every (scalar, space, probe) cell built alone and graded; fails if
+      # A cell's result is kept under the hash of the object it compiles to: a change pays for running the cells whose
+      # code it changed. The newest results of any earlier run are restored, this run's saved under its commit.
+      - uses: actions/cache@v4
+        with:
+          path: .connectivity-cache
+          key: connectivity-${{ runner.os }}-${{ github.sha }}
+          restore-keys: connectivity-${{ runner.os }}-
+
+      # Every (scalar, space, probe) cell built and graded; fails if
       # docs/connectivity.md or tests/connectivity/expected.hpp would change.
       - name: Regenerate and compare
-        run: nix develop --command bash -c 'python3 scripts/gen_connectivity.py --check -j 4'
+        run: |
+          nix develop --command bash -c '
+            g++ -std=c++23 -O2 -o gen_connectivity tests/connectivity/gen_connectivity.cpp &&
+            ./gen_connectivity . -j 4 --check --times --cache .connectivity-cache'
 
   # The generic core of the RSC engine does not know the library it will be pointed at (rsc/core
   # is the boundary of decision R3 in the engine's plan); the library does not depend on rsc/ either,

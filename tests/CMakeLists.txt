@@ -257,6 +257,12 @@ catch_discover_tests(spatium_tests)
 # What the documentation names is in the tree (docs_check.cpp): files from the root, include/spatium/ or the document's
 # directory, folders, and backticked names against the identifiers of the code; docs/doc-names.tsv holds the reasons
 # and the stale names not yet rewritten. And CLAUDE.md's Directory layout names every directory of include/spatium/.
+# The connectivity matrix built cell by cell, run and graded (connectivity/gen_connectivity.cpp): writes
+# docs/connectivity.md and connectivity/expected.hpp, or --check; --cache DIR reuses a cell's result while its object
+# is unchanged. Run by hand and in CI, not by ctest: a full run is minutes of compiling.
+add_executable(gen_connectivity connectivity/gen_connectivity.cpp)
+target_compile_features(gen_connectivity PRIVATE cxx_std_23)
+
 add_executable(docs_check docs_check.cpp)
 target_compile_features(docs_check PRIVATE cxx_std_23)
 add_test(NAME docs_names_resolve COMMAND docs_check ${CMAKE_SOURCE_DIR})

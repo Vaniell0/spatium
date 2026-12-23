@@ -1,5 +1,5 @@
 // The connectivity matrix, held (docs/connectivity.md,
-// scripts/gen_connectivity.py). Every cell the generator found compiling is
+// tests/connectivity/gen_connectivity.cpp). Every cell the generator found compiling is
 // instantiated here -- so a body that stops compiling stops the build -- and
 // run, and must reach the level recorded for it: L1 and L2 as the cell
 // reports them, L3 by the same comparison the generator makes, against the

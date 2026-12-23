@@ -6,7 +6,7 @@
 //
 //   L0  it compiles              -- found only by building the cell alone,
 //                                   since a concept checks declarations,
-//                                   not bodies (scripts/gen_connectivity.py)
+//                                   not bodies (gen_connectivity.cpp)
 //   L1  its results are finite
 //   L2  an axiom or a symmetry holds within the scalar's own tolerance --
 //       two paths to one answer agreeing: a closed-form distance and the

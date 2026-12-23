@@ -10,6 +10,8 @@ parameter_free.hpp	deleted 2026-12-11 with LayerDoG, MuonDoG and PolyAverage; th
 gen_graph.py	replaced 2026-12-11 by gen_graph.cpp, which the build compiles; the roadmap entries naming it record what it did
 rsc_find.py	replaced 2026-12-11 by rsc_find.cpp and find.hpp, compiled by the build; the roadmap entries naming it record what it did
 emit.py	replaced 2026-12-11 by find.hpp, which writes the routes; the roadmap entries naming it record what it did
+gen_connectivity.py	replaced 2026-12-12 by tests/connectivity/gen_connectivity.cpp, built with the tests; the roadmap entries naming it record what it did
+scripts/gen_connectivity.py	replaced 2026-12-12 by tests/connectivity/gen_connectivity.cpp, built with the tests; the roadmap entries naming it record what it did
 test_rsc_find.py	replaced 2026-12-11 by tests/test_rsc_find.cpp; the roadmap entries naming it record what it did
 rsc_laws.py	replaced 2026-12-12 by rsc_laws.cpp (discover, write, changed); the roadmap entries naming it record what it did
 test_rsc_laws.py	replaced 2026-12-12 by tests/test_law_record.cpp; the roadmap entries naming it record what it did
