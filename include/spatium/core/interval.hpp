@@ -371,6 +371,29 @@ template<Scalar T> Interval<T> atan(const Interval<T>& x) {
     return {fdown(T(atan(x.lo)), T(1), 2), fup(T(atan(x.hi)), T(1), 2)};
 }
 
+// asin rises on [-1, 1]; an end outside it is moved onto it and counted, as sqrt does with a negative end, and an interval
+// wholly outside has no value. glibc's bound is under one unit, so its ends move two, as exp's do.
+template<Scalar T> Interval<T> asin(const Interval<T>& x) {
+    using std::asin;
+    using namespace interval_detail;
+    if (x.hi < T(-1) || T(1) < x.lo) return Interval<T>::empty();
+    T l = x.lo, h = x.hi;
+    if (l < T(-1)) ++interval_outside, l = T(-1);
+    if (T(1) < h) ++interval_outside, h = T(1);
+    const T a = fdown(T(asin(l)), T(1), 2), b = fup(T(asin(h)), T(1), 2);
+    const T half = pi<T>() / T(2);
+    return {a < -half ? fdown(-half, T(1), 1) : a, half < b ? fup(half, T(1), 1) : b};
+}
+
+// tanh rises everywhere too, inside (-1, 1). glibc's bound for it is two units, not under one as for exp, so its ends
+// move three; a net's layer over intervals reads it (a body run over Interval<double>).
+template<Scalar T> Interval<T> tanh(const Interval<T>& x) {
+    using std::tanh;
+    using namespace interval_detail;
+    const T l = fdown(T(tanh(x.lo)), T(1), 3), h = fup(T(tanh(x.hi)), T(1), 3);
+    return {l < T(-1) ? T(-1) : l, T(1) < h ? T(1) : h};
+}
+
 namespace interval_detail {
 // Whether some phase + 2 pi k may lie on [lo, hi], k an integer: decided by where the ends fall in
 // periods, with a margin for the rounding of that division, so that "may" is never "no" wrongly.

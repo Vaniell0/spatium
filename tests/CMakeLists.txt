@@ -42,6 +42,7 @@ add_executable(spatium_tests
     test_product.cpp
     test_metric_chart.cpp
     test_pullback.cpp
+    test_categorical.cpp
     test_integrate_volume.cpp
     test_constant_curvature.cpp
     test_minkowski.cpp
@@ -88,6 +89,7 @@ add_executable(spatium_tests
     test_render.cpp
     test_polynomial.cpp
     test_eigen_decomp.cpp
+    test_dense_dispatch.cpp
     test_svd.cpp
     test_ray_surface.cpp
     test_ray_parametric.cpp

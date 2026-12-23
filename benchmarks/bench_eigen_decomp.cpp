@@ -53,7 +53,7 @@ Matrix<double, M, N> random_matrix(unsigned seed) {
 static void BM_EigenDecompose_Native_4(benchmark::State& state) {
     auto S = random_symmetric<4>(2026);
     for (auto _ : state) {
-        auto eig = eigen_decompose(S);
+        auto eig = eigen_decompose_jacobi(S);
         benchmark::DoNotOptimize(eig);
     }
 }
@@ -62,7 +62,7 @@ BENCHMARK(BM_EigenDecompose_Native_4);
 static void BM_EigenDecompose_Native_8(benchmark::State& state) {
     auto S = random_symmetric<8>(2026);
     for (auto _ : state) {
-        auto eig = eigen_decompose(S);
+        auto eig = eigen_decompose_jacobi(S);
         benchmark::DoNotOptimize(eig);
     }
 }
@@ -71,18 +71,18 @@ BENCHMARK(BM_EigenDecompose_Native_8);
 static void BM_EigenDecompose_Native_16(benchmark::State& state) {
     auto S = random_symmetric<16>(2026);
     for (auto _ : state) {
-        auto eig = eigen_decompose(S);
+        auto eig = eigen_decompose_jacobi(S);
         benchmark::DoNotOptimize(eig);
     }
 }
 BENCHMARK(BM_EigenDecompose_Native_16);
 
-// ── Native svd() ───────────────────────────────────────────────
+// ── Native svd_normal() ───────────────────────────────────────────────
 
 static void BM_SVD_Native_8x4(benchmark::State& state) {
     auto A = random_matrix<8, 4>(2026);
     for (auto _ : state) {
-        auto r = svd(A);
+        auto r = svd_normal(A);
         benchmark::DoNotOptimize(r);
     }
 }
@@ -91,7 +91,7 @@ BENCHMARK(BM_SVD_Native_8x4);
 static void BM_SVD_Native_16x8(benchmark::State& state) {
     auto A = random_matrix<16, 8>(2026);
     for (auto _ : state) {
-        auto r = svd(A);
+        auto r = svd_normal(A);
         benchmark::DoNotOptimize(r);
     }
 }

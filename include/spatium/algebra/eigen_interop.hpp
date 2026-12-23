@@ -11,9 +11,29 @@
 #ifndef SPATIUM_BUILDING_MODULE
 #  include <spatium/algebra/vector.hpp>
 #  include <spatium/algebra/matrix.hpp>
+#  include <spatium/core/interval.hpp>
 #  include <Eigen/Core>
 #  include <climits>
 #endif
+
+// An interval as an Eigen scalar, so an Eigen matrix of enclosures multiplies, solves and factors as a matrix of
+// doubles does, each operation outward-rounded. Must precede any Eigen expression over an interval: a header that
+// reads one includes this one first, and no caller writes the traits itself.
+namespace Eigen {
+template<class T> struct NumTraits<spatium::Interval<T>> : GenericNumTraits<spatium::Interval<T>> {
+    using I = spatium::Interval<T>;
+    using Real = I;
+    using NonInteger = I;
+    using Nested = I;
+    using Literal = I;
+    enum { IsComplex = 0, IsInteger = 0, IsSigned = 1, RequireInitialization = 1, ReadCost = 2, AddCost = 4, MulCost = 8 };
+    static I epsilon() { return I(std::numeric_limits<T>::epsilon()); }
+    static I dummy_precision() { return I(T(1e-12)); }
+    static I highest() { return I(std::numeric_limits<T>::max()); }
+    static I lowest() { return I(-std::numeric_limits<T>::max()); }
+    static int digits10() { return std::numeric_limits<T>::digits10; }
+};
+} // namespace Eigen
 
 SPATIUM_EXPORT namespace spatium {
 inline namespace algebra {
