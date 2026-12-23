@@ -3,6 +3,7 @@
 //   rsc_find --all            write rsc/spatium/find-report.md and the witness pairs tests/symmetry/pairs/rsc_*.cpp
 //   rsc_find --all --check    write nothing; fail if the report or a witness would change (the ctest rsc_find_up_to_date)
 //   rsc_find TYPE OPERATION [--samples N]    one (type, operation), a table with the times
+//   rsc_find --all --energy   the entropy S of what the routes hold (find.hpp `entropy`), as JSON; writes nothing
 //
 // The routes are compiled into this program by the build (rsc_find_emit writes them); the report carries calls (the
 // cost), not times, which differ between runs.
@@ -70,12 +71,13 @@ void table(const rsc_find::View& g, const rsc_find::Target& t) {
 }  // namespace
 
 int main(int argc, char** argv) try {
-    bool all = false, check = false;
+    bool all = false, check = false, energy = false;
     std::size_t samples = rsc_find::default_samples;
     std::vector<string> positional;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--all")) all = true;
         else if (!std::strcmp(argv[i], "--check")) check = true;
+        else if (!std::strcmp(argv[i], "--energy")) energy = true;
         else if (!std::strcmp(argv[i], "--samples") && i + 1 < argc) samples = std::stoul(argv[++i]);
         else positional.emplace_back(argv[i]);
     }
@@ -99,6 +101,12 @@ int main(int argc, char** argv) try {
     auto [targets, skipped] = rsc_find::targets_of(g, listed);
     run(targets, samples);
     const auto witnesses = rsc_find::classify(g, targets);
+    if (energy) {
+        const auto e = rsc_find::entropy(g, targets);
+        std::printf("{\"S\": %.6f, \"variety\": %.6f, \"gain\": %.6f, \"targets\": %zu, \"routes\": %zu}\n", e.total(), e.variety, e.gain,
+                    e.targets, e.routes);
+        return 0;
+    }
     const auto files = rsc_find::witness_files(g, targets, witnesses, samples);
     const string text = rsc_find::report(g, targets, skipped, witnesses, samples);
     const fs::path report = RSC_FIND_REPORT, pairs = RSC_FIND_PAIRS;

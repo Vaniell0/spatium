@@ -187,19 +187,22 @@ inline std::string json_string(const std::string& s) {
     return out + "\"";
 }
 
-// The laws of an enumerated world, printed as JSON on stdout: the spaces, the operations they lack, and every law
-// kept with the spaces it holds and is defined on. `tuples` and `max_size` are what the enumeration used. With
-// `derivations`, each law the closure already held is written there as a question with its chain.
-template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const char* derivations = nullptr) {
-    using Mask = std::uint64_t;
-    const int ns = int(w.spaces.size());
-    if (ns > 64) throw std::runtime_error("rsc::laws::report: more than 64 spaces");
-    const int n = int(w.pool.size());
-    const double tol = w.tol;
-    auto is_zero = [&](int i) { return Sig::is_const(w.pool[i].op) && w.pool[i].k == 0; };
+// Every pair of kept terms equal or ordered on some spaces: all that holds up to the enumeration's size, before the
+// record keeps only what does not follow from the rest. `hold` is the spaces where the pair holds, `def` where both
+// sides are defined.
+struct Pair {
+    int a, b;
+    bool le;
+    std::uint64_t hold, def;
+    int size;
+};
 
-    struct Law { int a, b; bool le; Mask hold, def; int size; };
-    std::vector<Law> found;
+template<class Sig> std::vector<Pair> observed(const World<Sig>& w) {
+    using Mask = std::uint64_t;
+    const int ns = int(w.spaces.size()), n = int(w.pool.size());
+    if (ns > 64) throw std::runtime_error("rsc::laws::observed: more than 64 spaces");
+    auto is_zero = [&](int i) { return Sig::is_const(w.pool[i].op) && w.pool[i].k == 0; };
+    std::vector<Pair> found;
     for (int i = 0; i < n; ++i)
         for (int j = i + 1; j < n; ++j) {
             const auto &A = w.pool[i], &B = w.pool[j];
@@ -212,10 +215,10 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
                 const Rows &x = w.spaces[k]->pool[i], &y = w.spaces[k]->pool[j];
                 if (!(x.defined() && y.defined())) continue;
                 def |= Mask{1} << k;
-                if (rows_eq(x, y, tol)) eq |= Mask{1} << k;
+                if (rows_eq(x, y, w.tol)) eq |= Mask{1} << k;
                 if (Sig::ordered(A.sort)) {
-                    if (rows_le(x, y, tol)) l |= Mask{1} << k;
-                    if (rows_le(y, x, tol)) g |= Mask{1} << k;
+                    if (rows_le(x, y, w.tol)) l |= Mask{1} << k;
+                    if (rows_le(y, x, w.tol)) g |= Mask{1} << k;
                 }
             }
             const int sz = A.size + B.size;
@@ -223,7 +226,74 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
             if (l & ~eq) found.push_back({i, j, true, l, def, sz});
             if (g & ~eq) found.push_back({j, i, true, g, def, sz});
         }
-    std::stable_sort(found.begin(), found.end(), [](const Law& x, const Law& y) { return x.size < y.size; });
+    std::stable_sort(found.begin(), found.end(), [](const Pair& x, const Pair& y) { return x.size < y.size; });
+    return found;
+}
+
+// What a world holds, cell by cell: every fact relating two of the terms enumerated (an equality, or of an ordered
+// sort each of a <= b and b <= a) on each space it holds on. A law that follows from others is held all the same, so
+// this is the capability on the closure of the laws, whatever the record keeps: the K of a project's energy. A merged
+// term is counted as the term it equals, with all its pairs: a pair of kept terms stands for every pair of their
+// classes, and a class of m terms holds m(m-1)/2 equalities on each space its kept term is defined on. So a change
+// that makes two terms equal everywhere, and merges them, keeps what they held instead of losing their pairs with
+// the rest. What it does not undo: the enumeration builds on kept terms only, so terms a defect keeps apart breed
+// terms a merge would not, counted on every space; two states of a project are compared on a world enumerated with
+// `add(batch, false)`, every spelling kept, a universe the values do not shape.
+struct Held {
+    std::vector<std::size_t> per_space;
+    std::size_t total = 0;
+};
+
+template<class Sig> Held held(const World<Sig>& w) {
+    Held h;
+    h.per_space.assign(w.spaces.size(), 0);
+    auto add = [&](std::uint64_t mask, std::size_t cells) {
+        for (std::size_t k = 0; k < w.spaces.size(); ++k)
+            if (mask >> k & 1) h.per_space[k] += cells, h.total += cells;
+    };
+    std::vector<std::size_t> m(w.pool.size(), 1);   // the class of each kept term: itself and the terms merged into it
+    for (const auto& g : w.ghosts) ++m[g.second];
+    // A cell is one fact on one space. Of an ordered sort the facts are a <= b and b <= a, so an equality is two and a
+    // strict order one: an equality that becomes an order is a fact lost. Of another sort the fact is a = b. Each is
+    // read per space: `observed` keeps a <= b with every space where it holds, those where a = b among them, only
+    // when some space has it strict, so the facts are rebuilt from the masks -- else a space would hold more where
+    // another space is wrong.
+    struct Facts { std::uint64_t eq = 0, le = 0, ge = 0; };
+    std::map<std::pair<int, int>, Facts> pairs;
+    for (const auto& p : observed(w)) {
+        auto& f = pairs[std::minmax(p.a, p.b)];
+        if (!p.le) f.eq |= p.hold;
+        else if (p.a < p.b) f.le |= p.hold;
+        else f.ge |= p.hold;
+    }
+    for (const auto& [ab, f] : pairs) {
+        const std::size_t cells = m[ab.first] * m[ab.second];
+        if (Sig::ordered(w.pool[ab.first].sort)) add(f.le | f.eq, cells), add(f.ge | f.eq, cells);
+        else add(f.eq, cells);
+    }
+    for (std::size_t o = 0; o < m.size(); ++o) {
+        if (m[o] < 2) continue;
+        std::uint64_t def = 0;
+        for (std::size_t k = 0; k < w.spaces.size(); ++k)
+            if (w.spaces[k]->pool[o].defined()) def |= std::uint64_t{1} << k;
+        add(def, m[o] * (m[o] - 1) / 2 * (Sig::ordered(w.pool[o].sort) ? 2 : 1));
+    }
+    return h;
+}
+
+// The laws of an enumerated world, printed as JSON on stdout: the spaces, the operations they lack, and every law
+// kept with the spaces it holds and is defined on. `tuples` and `max_size` are what the enumeration used. With
+// `derivations`, each law the closure already held is written there as a question with its chain.
+template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const char* derivations = nullptr, std::FILE* sink = stdout) {
+    using Mask = std::uint64_t;
+    const int ns = int(w.spaces.size());
+    if (ns > 64) throw std::runtime_error("rsc::laws::report: more than 64 spaces");
+    const int n = int(w.pool.size());
+    const double tol = w.tol;
+    auto is_zero = [&](int i) { return Sig::is_const(w.pool[i].op) && w.pool[i].k == 0; };
+
+    using Law = Pair;
+    const std::vector<Law> found = observed(w);
 
     // A kept law matched onto a candidate: its variables bound to terms, a variable's base with it.
     std::function<bool(int, int, std::map<int, int>&)> match = [&](int pat, int tgt, std::map<int, int>& sub) -> bool {
@@ -460,31 +530,31 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
         for (auto [d, c] : histogram) std::fprintf(stderr, " depth %d: %d", d, c);
         std::fprintf(stderr, "\n");
     }
-    std::printf("{\"tuples\": %d, \"max_size\": %d, \"terms\": %d, \"merged\": %zu,\n \"spaces\": [", tuples, max_size, n,
+    std::fprintf(sink, "{\"tuples\": %d, \"max_size\": %d, \"terms\": %d, \"merged\": %zu,\n \"spaces\": [", tuples, max_size, n,
                 w.ghosts.size());
-    for (int k = 0; k < ns; ++k) std::printf("%s%s", k ? ", " : "", json_string(w.spaces[k]->name).c_str());
-    std::printf("],\n \"missing\": [");
+    for (int k = 0; k < ns; ++k) std::fprintf(sink, "%s%s", k ? ", " : "", json_string(w.spaces[k]->name).c_str());
+    std::fprintf(sink, "],\n \"missing\": [");
     bool first_missing = true;
     for (auto& s : w.spaces)
         for (auto& m : s->missing()) {
-            std::printf("%s\n  {\"space\": %s, \"operation\": %s}", first_missing ? "" : ",", json_string(s->name).c_str(),
+            std::fprintf(sink, "%s\n  {\"space\": %s, \"operation\": %s}", first_missing ? "" : ",", json_string(s->name).c_str(),
                         json_string(m).c_str());
             first_missing = false;
         }
-    std::printf("],\n \"laws\": [");
+    std::fprintf(sink, "],\n \"laws\": [");
     bool printed = false;
     for (std::size_t i = 0; i < kept.size(); ++i) {
         const auto& L = kept[i];
         const bool everywhere = i < seeded;
         if (everywhere && !Sig::interesting(w.pool[L.a]) && !Sig::interesting(w.pool[L.b])) continue;
-        std::printf("%s\n  {\"lhs\": %s, \"rel\": \"%s\", \"rhs\": %s, \"size\": %d, \"hold\": \"%s\", \"defined\": \"%s\",\n"
+        std::fprintf(sink, "%s\n  {\"lhs\": %s, \"rel\": \"%s\", \"rhs\": %s, \"size\": %d, \"hold\": \"%s\", \"defined\": \"%s\",\n"
                     "   \"lhs_form\": %s, \"rhs_form\": %s}",
                     printed ? "," : "", json_string(w.pool[L.a].text).c_str(), L.le ? "<=" : "=", json_string(w.pool[L.b].text).c_str(),
                     L.size, everywhere ? "all" : bits(L.hold).c_str(), everywhere ? "all" : bits(L.def).c_str(),
                     json_string(w.pool[L.a].sexp).c_str(), json_string(w.pool[L.b].sexp).c_str());
         printed = true;
     }
-    std::printf("\n]}\n");
+    std::fprintf(sink, "\n]}\n");
     return 0;
 }
 
@@ -524,8 +594,9 @@ template<class Sig> int check(World<Sig>& w, const std::function<int(const std::
 
 // A law as `report` recorded it: its sides as text and in prefix form, and on which of the record's spaces it held
 // and was defined ("all", or a character a space).
-struct Recorded { std::string lhs, rel, rhs, lhs_form, rhs_form, hold, defined; };
-struct Record { std::vector<std::string> spaces; std::vector<Recorded> laws; };
+struct Recorded { std::string lhs, rel, rhs, lhs_form, rhs_form, hold, defined; int size = 0; };
+struct Missing { std::string space, operation; };
+struct Record { std::vector<std::string> spaces; std::vector<Recorded> laws; std::vector<Missing> missing; };
 
 inline Record read_record(const std::string& path) {
     std::ifstream in(path);
@@ -543,9 +614,75 @@ inline Record read_record(const std::string& path) {
     const json::Value *spaces = doc->get("spaces"), *laws = doc->get("laws");
     if (!spaces || !spaces->is_array() || !laws || !laws->is_array()) throw std::runtime_error(path + ": no spaces or laws");
     for (const auto& s : spaces->array()) r.spaces.push_back(s.string());
-    for (const auto& l : laws->array())
-        r.laws.push_back({str(l, "lhs"), str(l, "rel"), str(l, "rhs"), str(l, "lhs_form"), str(l, "rhs_form"), str(l, "hold"), str(l, "defined")});
+    for (const auto& l : laws->array()) {
+        const json::Value* size = l.get("size");
+        r.laws.push_back({str(l, "lhs"), str(l, "rel"), str(l, "rhs"), str(l, "lhs_form"), str(l, "rhs_form"), str(l, "hold"),
+                          str(l, "defined"), size && size->is_number() ? int(size->number()) : 0});
+    }
+    if (const json::Value* m = doc->get("missing"); m && m->is_array())
+        for (const auto& x : m->array()) r.missing.push_back({str(x, "space"), str(x, "operation")});
     return r;
+}
+
+// Which spaces of a record a mask names: "all", or a character a space.
+inline bool on(const std::string& mask, std::size_t k) { return mask == "all" || (k < mask.size() && mask[k] == '1'); }
+
+// What the laws say is wrong. A space that breaks laws its neighbours keep -- a law that holds on at least `neighbours`
+// of the spaces it is defined on and not on this one -- is a task, its first law (smallest, then by text) the claim;
+// arithmetic a space's tangent lacks is one too. A task someone looked at and found no defect (`triaged`, by space
+// and claim) keeps its reason. `check` says how to ask a space again.
+struct Task {
+    std::string kind, space, claim;
+    int laws = 0;
+    std::vector<std::string> examples;
+    std::string check, triaged;
+};
+struct Triaged { std::string space, claim, reason; };
+
+inline std::vector<Task> tasks_of(const Record& r, const std::vector<Triaged>& triaged, double neighbours,
+                                  const std::function<std::string(const std::string&)>& check_space,
+                                  const std::string& check_missing) {
+    std::map<std::string, std::vector<const Recorded*>> by_space;
+    for (const auto& L : r.laws) {
+        if (L.hold == "all") continue;
+        std::size_t defined = 0, held = 0;
+        for (std::size_t k = 0; k < r.spaces.size(); ++k) defined += on(L.defined, k), held += on(L.defined, k) && on(L.hold, k);
+        if (!defined || double(held) < neighbours * double(defined)) continue;
+        for (std::size_t k = 0; k < r.spaces.size(); ++k)
+            if (on(L.defined, k) && !on(L.hold, k)) by_space[r.spaces[k]].push_back(&L);
+    }
+    std::vector<Task> out;
+    const auto text = [](const Recorded* l) { return l->lhs + " " + l->rel + " " + l->rhs; };
+    for (auto& [space, laws] : by_space) {
+        std::stable_sort(laws.begin(), laws.end(), [](const Recorded* x, const Recorded* y) {
+            return std::tie(x->size, x->lhs, x->rhs) < std::tie(y->size, y->lhs, y->rhs);
+        });
+        Task t{"breaks a law of its neighbours", space, text(laws[0]), int(laws.size()), {}, check_space(space), {}};
+        for (std::size_t i = 0; i < laws.size() && i < 5; ++i) t.examples.push_back(text(laws[i]));
+        for (const auto& x : triaged)
+            if (x.space == space && x.claim == t.claim) { t.triaged = x.reason; break; }
+        out.push_back(std::move(t));
+    }
+    for (const auto& m : r.missing) out.push_back({"missing operation", m.space, m.operation, 0, {}, check_missing, {}});
+    return out;
+}
+
+// The tasks as the record keeps them (tasks.json).
+inline json::Value tasks_json(const std::vector<Task>& tasks) {
+    json::Array a;
+    for (const auto& t : tasks) {
+        json::Object o{{"kind", {t.kind}}, {"space", {t.space}}, {"claim", {t.claim}}};
+        if (t.kind != "missing operation") {
+            json::Array ex;
+            for (const auto& e : t.examples) ex.push_back({e});
+            o.emplace_back("laws", json::Value{double(t.laws)});
+            o.emplace_back("examples", json::Value{std::move(ex)});
+        }
+        o.emplace_back("check", json::Value{t.check});
+        if (!t.triaged.empty()) o.emplace_back("triaged", json::Value{t.triaged});
+        a.push_back({std::move(o)});
+    }
+    return {std::move(a)};
 }
 
 // Where the recorded laws now hold or are defined otherwise than recorded, on the world's spaces (each one of the

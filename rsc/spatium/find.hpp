@@ -42,6 +42,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -525,6 +526,44 @@ inline std::vector<std::pair<std::size_t, std::size_t>> classify(const View& g, 
         }
     }
     return witnesses;
+}
+
+// ── The entropy of what the routes hold ────────────────────────
+//
+// The S of the free energy (rsc/README.md, "What drives it"), over the finder's targets: for each (type, operation),
+// the variety of the routes that agree with the reference -- distinct by the chain of nodes and the arithmetic they
+// run in, so the same chain lifted to Real50 is another variant and a route seen twice is one -- in bits, log2 of
+// their number; and the gain, log2 of the reference's calls over the cheapest agreeing route's, never below 0, so a
+// slower route kept for precision costs nothing.
+struct Entropy {
+    double variety = 0, gain = 0;
+    std::size_t targets = 0, routes = 0;
+    double total() const { return variety + gain; }
+};
+
+inline Entropy entropy(const View& g, const std::vector<Target>& targets) {
+    Entropy e;
+    for (const auto& t : targets) {
+        std::set<std::pair<NodeSet, string>> distinct;
+        std::size_t best = std::numeric_limits<std::size_t>::max();
+        for (std::size_t j = 0; j < t.routes.size(); ++j) {
+            const auto o = t.outcome.find(j);
+            const auto row = t.rows.find(j);
+            if (o == t.outcome.end() || row == t.rows.end()) continue;
+            const string& kind = o->second.first;
+            if (kind != "reference" && kind != "agrees" && kind != "witness" && kind != "independent") continue;
+            const auto& r = t.routes[j];
+            distinct.emplace(g.nodes_of(r), g.is_lift(r.back()) ? g.edge(r.back()).variant : string());
+            best = std::min(best, row->second.calls);
+        }
+        if (distinct.empty()) continue;
+        ++e.targets;
+        e.routes += distinct.size();
+        e.variety += std::log2(double(distinct.size()));
+        const auto ref = t.rows.find(t.ref);
+        if (ref != t.rows.end() && best > 0 && ref->second.calls > best) e.gain += std::log2(double(ref->second.calls) / double(best));
+    }
+    return e;
 }
 
 // ── Witness files ──────────────────────────────────────────────

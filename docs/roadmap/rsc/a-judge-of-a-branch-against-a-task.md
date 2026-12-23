@@ -2,10 +2,9 @@
 date: 2026-11-13
 title: A judge of whether a branch does a task of the law check, and nothing gets worse
 files:
-  - rsc/spatium/rsc_judge.py
-  - rsc/spatium/test_rsc_judge.py
+  - rsc/spatium/rsc_judge.cpp
+  - tests/test_rsc_judge.cpp
   - rsc/spatium/rsc_laws.cpp
-  - rsc/spatium/rsc_laws.py
   - .github/workflows/ci.yml
 open:
   - one profile, this library's: the build, the tests, the law check and the generated checks are spatium's; which parts are a core any project shares and which a project's own is not drawn yet

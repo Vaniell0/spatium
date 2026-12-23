@@ -39,6 +39,32 @@ tanh net and a score tree (`include/spatium/algebra/models/`), the step rules Ad
 each held by two paths like any other domain of the library. RSC works because the library can train models
 by its own means.
 
+## What drives it
+
+The loop below is a dynamical system, and what it lowers is a free energy, F = E - tS. E is the energy of the
+description: the bits of the project's description per capability it holds, a capability counted on the closure
+of its laws, so a law that becomes a consequence of others is not lost. S is the entropy of what the project can
+do: the variety of efficient routes, implementations and specialisations it holds, each with what it saves in cost.
+The temperature t sets which wins. Hot, a specialisation is taken that pays in description for speed, a template
+for one space that halves a running time though E does not fall; cold, ten such specialisations become one concept
+described once, every route kept. The regulation is E against S, and the schedule of t is what to work on next.
+
+A proposer, a model or a search, works at t > 0: it makes variants. The judge and the library's laws are the exact
+side, the limit t -> 0. A law does not say where to grow; growth goes where proposals fall outside the known laws and
+the judge accepts them, and a law that holds on some spaces and breaks on their neighbours marks the edge of a domain.
+Compressing is finding the symmetry under which variants are one.
+
+The judge measures it. L is the law code's -O0 IR in bits, each instruction coded by its opcode under the project's own
+frequencies (the cross-entropy of a model of order zero, which a model of the code later replaces); K is the facts the
+spaces hold over every spelling of their terms, an equality of numbers two facts (a <= b and b <= a), so a space's count
+depends on its own values alone; S is the entropy of the routes. For a change it accepts it reports dE, dS and the
+temperature t* = dE / dS at which the move starts to lower F: above it where dS > 0, below it where dS < 0, at every t
+or none where S does not move. A move is ordered with no t chosen; t is the schedule's. The first move measured, the
+exact hyperbolic distance, left S where it was and raised E by 0.0005 bits a fact: it was taken on its task, not on F.
+The laws and the routes see different defects: a distance 1e-8 off at zero passes the routes (within their tolerance)
+and fails the laws, and a distance scaled by 1.001 passes every law up to size 7, since the one that ties it to the
+metric, d^2 = g(log, log), needs size 8.
+
 ## One loop, four quarters
 
 Each quarter is a verb, not a method. Synthesis can enumerate, search a tree, fit, or follow a model;
@@ -49,10 +75,10 @@ search is both the teacher of what is learned and its second check.
 
 | quarter | what it does | built | where |
 |---|---|---|---|
-| synthesise | finds a route that is missing, or cheaper than the reference | routes over the typed graph, run and certified; particular analytic solutions on an interval, in pieces where one expression does not reach the tolerance; the laws of the spaces, found by enumeration | `rsc/core/graph.hpp`, `rsc/spatium/find.hpp`, `rsc/spatium/rsc_laws.py`, `rsc/spatium/categorical_laws.hpp` (the laws of the distributions sized at run time in double, float and Interval); the synthesis of particular solutions in `include/spatium/answer/synthesis.hpp`, in the library because the site's page calls it |
-| certify | says where and how strongly a route agrees with the reference | pairs of paths with the bound each path promises; certificates on a dense sample; numbers whose proved digits are counted by `Interval`; a judge that takes a change only on checks | `tests/symmetry/`, `include/spatium/core/interval.hpp`, `rsc/spatium/rsc_judge.py` |
+| synthesise | finds a route that is missing, or cheaper than the reference | routes over the typed graph, run and certified; particular analytic solutions on an interval, in pieces where one expression does not reach the tolerance; the laws of the spaces, found by enumeration | `rsc/core/graph.hpp`, `rsc/spatium/find.hpp`, `rsc/spatium/rsc_laws.cpp`, `rsc/spatium/categorical_laws.hpp` (the laws of the distributions sized at run time in double, float and Interval); the synthesis of particular solutions in `include/spatium/answer/synthesis.hpp`, in the library because the site's page calls it |
+| certify | says where and how strongly a route agrees with the reference | pairs of paths with the bound each path promises; certificates on a dense sample; numbers whose proved digits are counted by `Interval`; a judge that takes a change only on checks | `tests/symmetry/`, `include/spatium/core/interval.hpp`, `rsc/spatium/rsc_judge.cpp`, `rsc/core/judge.hpp` |
 | lower | the same route in a cheaper form, checked by a pair against the form before | IR fields lowered to POD and GLSL, the interpreter against the lowered form | `include/spatium/io/field_glsl.hpp` |
-| learn | keeps a memory of searches that makes the next one cheaper | the tree search makes the targets (the distribution of its visits, the result of a game); a student is fitted to them and distilled down to the cheapest rung that still agrees with the search, its cost counted in bits; the derivations of the laws written out as training items | `rsc/core/tree_search.hpp`, `rsc/spatium/rsc_laws.py`; the models it fits are the library's |
+| learn | keeps a memory of searches that makes the next one cheaper | the tree search makes the targets (the distribution of its visits, the result of a game); a student is fitted to them and distilled down to the cheapest rung that still agrees with the search, its cost counted in bits; the derivations of the laws written out as training items | `rsc/core/tree_search.hpp`, `rsc/spatium/rsc_laws.cpp`; the models it fits are the library's |
 
 A search ends in one of four outcomes, the verbs of RSC; lowering is both a quarter of the loop and the outcome
 that puts a route into a cheaper form:
@@ -90,17 +116,19 @@ first fix it made alone, the hyperbolic distance of a point from itself, was tak
 
 On a project, the part of the loop that runs today is the loop of tasks over the laws:
 
-1. **Survey.** `rsc_laws.py discover` enumerates the laws and leaves them as data; it is dear and is run when
+1. **Survey.** `rsc_laws discover` enumerates the laws and leaves them as data; it is dear and is run when
    a branch is grown.
-2. **Regression.** `rsc_laws.py check` evaluates that data again on every change, a column per object.
+2. **Regression.** `rsc_laws hold` evaluates that data again on every change, a column per object, on the columns
+   `rsc_laws changed` says a change reached.
 3. **Task.** A finder writes a task: an object that breaks what its neighbours keep, a contract no test
    reaches, a meaning written twice.
 4. **Proposal.** `rsc_propose.py --task N` hands it to the fixer in a work tree of its own, with nothing it can
    push.
-5. **Verdict.** `rsc_judge.py BRANCH --task N` decides; a branch it accepts becomes a pull request.
+5. **Verdict.** `rsc_judge BRANCH --task N` decides; a branch it accepts becomes a pull request.
 
 The judge checks, in order: the size of the change, every test of the base kept by name, the build, the
-tests, the task done, no law lost where the change reached. Each way a branch slipped through becomes a rule
+tests, the task done, no law lost where the change reached. Then it measures where the change moves F (`--energy REV`
+gives one state's); that orders the branches it took and never refuses one. Each way a branch slipped through becomes a rule
 and a case the rule must refuse. A finder earns its place by the past: replayed on the trees before the
 project's fixes, it must catch some of them.
 
@@ -128,6 +156,9 @@ without the model in the loop.
 
 ## How it is used
 
+- **In Spatium, without a model.** The verbs run on the library's own means: synthesis by its mathematics, the tree
+  search, and certified pieces where one expression does not hold, so a scene can be lowered and a route found with no
+  network in the loop.
 - **From the library.** A choice point takes a chooser (`Chooser` in `include/spatium/core/concepts.hpp`); what
   RSC learns there ships as a generated header under the library's tests, as the prototype's policy for
   continuous collision once did.
@@ -135,6 +166,85 @@ without the model in the loop.
   and pieces where no one expression holds (the answer door in `include/spatium/answer/`, the site's calculator).
 - **On a project.** The loop of tasks above, on Spatium and on GoodNet, a plugin network kernel.
 - **As a route query.** How to get B from A over the typed graph: `rsc_route`.
+
+## Attaching RSC to a project
+
+A project gets an adapter: a program of its own, beside the project and outside Spatium, that includes `rsc/core`
+from a copy of a pinned commit of Spatium (`git archive` of the commit into a directory of its own, never the live
+checkout, which builds against whatever branch is checked out) and gives the engine what only the project knows. Two adapters hold this method today, one for SQLite and one for a filesystem's tools; what they taught is
+below. The rule for every layer: each of its functions is connected, and each gets its checks (the laws it takes
+part in) and its opponents (what must agree with it, and what moves its inputs to where it breaks). Two
+implementations of one judgement are opponents with no model to write: a checker's two modes run over the project's
+own test images found, on the first pass, one mode reporting hundreds of errors where the other reported none.
+
+**What the adapter declares.**
+
+- A signature: the operations and their sorts. Numbers of different meaning get sorts of their own (an offset is
+  not a count, a length not an angle; in Spatium a number's degree in length is part of its type), or the engine
+  orders them against each other and records chance.
+- The spaces, which are what must agree: a reference model, the levels of a CPU dispatch, node sizes, builds of
+  the project with different options, the scalars of a matrix. A law one space breaks and its neighbours keep is a
+  task; a law that holds on some spaces and breaks on the rest marks a domain.
+- The tuples, shaped to reach code: around each size the code branches on, at the edges of every width it reads,
+  degenerate and coincident inputs. Coverage says which shape is missing; repeated tuples are waste.
+- Stateful objects by value: a term is a recipe (a start and steps) replayed on a scratch object reset after each
+  evaluation. Memory and speed are measured before the enumeration is sized.
+- A project in another language needs no second engine. The engine asks a space to evaluate a batch of terms on
+  fixed tuples; a library with a C interface is loaded and called in process, anything else answers a batch over a
+  pipe (one process for a thousand terms, not one a term).
+
+**Controls written before the run.** Turn the reference (break the model on purpose): every change must land on the
+model alone. Revert a known fix: changes must land on every implementation and none on the model. Replay the
+finder over the history before the project's fixes, with a control for false alarms; a finder earns its place by
+catching some. When the bug a fix closes is older than the commits replayed, each old tree carries that fix on top,
+or the old bug fires on every tree and the control cannot hold; one tree left without it must give the changes the
+current code gives without the fix, which also shows the replay reaches the old code. A control that does not come out as written is a defect of the adapter, found before any of the
+project.
+
+**What is measured.** The free energy, as the judge measures it here (`rsc/core/judge.hpp`):
+
+- L, the description: the project's -O0 IR with debug information, by clang, read by `rsc/core/ir_length.hpp` with
+  a prefix that picks the project's own source files, each function once, in bits under the opcode frequencies.
+- K, what it holds: law_engine `held` on a world enumerated with every spelling kept, over one universe of terms for
+  every state compared, so a function a state lacks is an undefined term there and holds nothing. Two states are
+  compared on one build: a gcc and a clang build of Spatium differ by 35 facts in 338 000, rounding at the tolerance.
+- S, what it does efficiently: the targets of a fixed workload (each statement or kind of call one target), each a
+  count of instructions retired in user space -- a count, not a time, so measurements may run side by side -- the
+  least of two runs, the spread kept as the target's noise.
+- A move between two states carries dE, dS and t*; a change of a target below its noise counts as none.
+
+**How it enters the project's pipeline.** The record (`laws.json` or its like) is data under version control and is
+checked by a test a space, so a regression fails the project's own test run; the report and the tasks are
+regenerated from the record and held to it. A change is asked again only on the spaces it reaches: by the include
+closure the compiler reports, or by the call graph of the -O0 IR (which laws a changed function reaches). The judge
+takes a change on its checks and orders what it takes by the energy.
+
+**Coverage and triage.** Coverage per checker against the project's own tests, with the lines only the laws reach,
+is the yardstick and the refuter: in the filesystem's tree it found a function no test calls and a branch no test
+takes (the step back to the previous leaf, which a walk by fresh searches cannot take at all: the node level already
+lands in the left leaf). When
+the tuples grow, laws that now fail equally on every space were chance; order laws across families of a sort are
+weaker than equalities. What was looked at and found no defect is kept with its reason.
+
+**Traps met.** An enumeration that merges equal terms builds only on the terms it kept, so a defect that keeps two
+terms apart breeds terms that count on every space: K is counted over every spelling. Counting facts by pairs is
+super-additive in the operations: one of SQLite's 18 tabled functions built only under an option took 45 % of the
+C layer's facts with it, every composition through it gone. gcc reads `-emit-llvm` as an entry point and writes
+assembly, so L needs clang. A release that predates exporting its internal functions holds nothing on that layer,
+which is not the same as being able to do nothing. A project's own test that matches an error message can be
+vacuous: one grepped for a capitalised message for years after the message was lowercased, and passed whatever the
+checker said -- a project's tests get the same must-fail as the laws (break the code, see the test fail). Test
+leftovers (mounts, loop devices, device-mapper devices, which pin loop devices) are cleared after each test; NixOS
+has no `/bin/bash`.
+
+**What two projects showed.** SQLite over 62 releases (3.4.0 to 3.54.0 and the 3.8.x series): S over 18 targets of
+one workload rose from 0 to 34 bits, most of it in a hot stretch from 3.7.0 to 3.12 (a GROUP BY by index 22 times
+cheaper at 3.7.0, a LIKE with ORDER BY 50 times cheaper at 3.8.5); later moves pay more description a bit of
+speed. L fell between no two releases but one, so at the grain of releases the project grows
+by accretion and a cold phase shows only where K outgrows L; 16 of 61 releases lower F at no temperature by these
+measures, which says what the laws and the workload do not yet cover. The filesystem's tree layer: 273 laws at
+size 7 on four spaces, the reference turned landing on the model alone, a known fix reverted landing on every node
+size and not the model.
 
 ## What is measured, good and bad
 
@@ -172,7 +282,8 @@ library. `rsc/spatium` binds it to this library: the graph (`gen_graph`), the ro
 (`rsc_find`), the laws, the judge and the fixer, each described in the root `CLAUDE.md`. The answer door the
 site calls, with the synthesis it runs, lives in the library, `include/spatium/answer/`: the boundary is who waits,
 not whether there is a search. What runs while a person waits, bounded and reproducible, is the library's; open-ended
-search, learning and the loop over a project are `rsc/`, and what they find reaches the door as artifacts. The design not built yet, the
-contract of a job, how RSC is brought into another project, and the prototype of 2026-09 are in
+search, learning and the loop over a project are `rsc/`, and what they find reaches the door as artifacts. How a project
+is attached is the section above. The design not built yet, the contract of a job, how bringing RSC into another
+project was first designed, and the prototype of 2026-09 are in
 [`docs/roadmap/rsc/README.md`](../docs/roadmap/rsc/README.md); where the idea came from, in
 [`docs/open-problem-rsc.md`](../docs/open-problem-rsc.md).

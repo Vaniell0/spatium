@@ -140,9 +140,11 @@ add_executable(spatium_tests
     test_chart.cpp
     test_rsc_graph.cpp
     test_rsc_find.cpp
+    test_ir_length.cpp
     test_categorical_laws.cpp
     test_dual_n.cpp
     test_law_record.cpp
+    test_rsc_judge.cpp
     test_answer_synthesis.cpp
     test_answer_query.cpp
     test_answer_respond.cpp

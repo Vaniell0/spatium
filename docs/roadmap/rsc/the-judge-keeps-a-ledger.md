@@ -2,7 +2,7 @@
 date: 2026-11-29
 title: The judge keeps a ledger of the game
 files:
-  - rsc/spatium/rsc_judge.py
+  - rsc/spatium/rsc_judge.cpp
   - rsc/spatium/ledger.jsonl
 open:
   - the proposer's cost and the people's interventions are passed in by whoever runs the judge; rsc_propose.py does not hand them over yet

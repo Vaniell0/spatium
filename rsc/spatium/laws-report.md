@@ -1,6 +1,6 @@
 # Laws of the spaces
 
-Written by `rsc/spatium/rsc_laws.py discover`; checked by ctest (`rsc_laws_<space>`, `rsc_laws hold`). Terms up to size 7 over log, exp, the metric and the distance, 787 kept and 360 merged, on 25 spaces of the connectivity matrix, 732 inputs each.
+Written by `rsc_laws discover`; checked by ctest (`rsc_laws_<space>`, `rsc_laws hold`). Terms up to size 7 over log, exp, the metric and the distance, 787 kept and 360 merged, on 25 spaces of the connectivity matrix, 732 inputs each.
 
 637 laws in 20 classes. A class is the set of spaces a law holds on; it is set against the library's concepts on the spaces that are nodes of graph.json (E1, E3, E4, S1, S2, S3, S7, H1, H2, H4, SPD2-logE, SPD2-affine, Sphere-implicit, Sphere-implicit-typed, SPD2-affinexS2).
 

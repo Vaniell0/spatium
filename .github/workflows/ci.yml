@@ -169,31 +169,6 @@ jobs:
             exit 1
           fi
 
-  # The rules of the Python that is left in rsc/spatium (the laws' discovery, the judge). The graph, the finder and
-  # the laws themselves are ctest's (label rsc), in every build that runs it.
-  rsc-rules:
-    name: rsc rules of the laws and the judge
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    needs: changes
-    if: needs.changes.outputs.rsc == 'true'
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: cachix/install-nix-action@v27
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-
-      # The laws of the spaces: rsc/spatium/laws.json is what rsc_laws.py discover found; ctest evaluates
-      # each law again on every space of the matrix (`rsc_laws_<space>`, label rsc), in every build that runs it.
-      - name: The rules of the law check (what a change is, what a task is)
-        run: python3 rsc/spatium/test_rsc_laws.py
-
-      - name: The rules of the judge (size, tests no weaker, a task done, a regression)
-        run: python3 rsc/spatium/test_rsc_judge.py
-
-
   dependency-graph:
     name: dependency graph is up to date
     runs-on: ubuntu-24.04
