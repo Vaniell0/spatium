@@ -246,6 +246,29 @@ measures, which says what the laws and the workload do not yet cover. The filesy
 size 7 on four spaces, the reference turned landing on the model alone, a known fix reverted landing on every node
 size and not the model.
 
+**An inbox: what the latest runs added.** Kept here as found, to be folded into the sections above when the
+filesystem's tools line closes; each line is a measurement with its tree behind it.
+
+- The breaker as a search, not a fixed list of moves: a tuple takes a sequence of moves, searched by
+  `rsc/core/tree_search.hpp`. On Spatium's 25 spaces at one budget (540 tuples each): fixed moves broke 17 laws on
+  6 spaces, random chains 125 on 14, the search 90 on 8, and only the search found the finest one (a distance of
+  3e-4 from a point to itself, after a chain of moves). The 45 shrunk breaks became matrix inputs (`rsc/spatium/breaks.inc`),
+  53 laws that held only at the sampler's scale left the record (637 to 966 recorded, since laws once derived from
+  them are now written directly), and 5 real defects became tasks (4 to 9 in `tasks.json`). A search with no model
+  is narrower than random chains and deeper where it looks: there is something to learn.
+- Coverage of the laws against the project's own tests, on one source file (SQLite's amalgamation, 51 794 lines):
+  its 1 099 test files run 95.9 % of them, the laws 23.8 %, the laws with seeded inputs 25.6 %, the laws with the
+  project's test inputs 80.6 %. The laws alone reach 173 lines (the JSONB validity check, unistr, the time functions); no
+  one runs 1 945. Breadth is the project's tests', what is found in lines no test runs is the laws'.
+- The hunt as a sanitizer in a CI job, then offered upstream: a run over a corpus in both modes, where a report is
+  a failure whatever the exit code, a timeout is a hang and a disagreement of the modes a failure. The harness of
+  the project tried tolerates every exit code but two, so a sanitizer that recovers passes its job.
+- Build options are a space, the same kind of measurement as a block size or a check mode: a finding that lives
+  only under one provider of an optional library is a measurement of that axis.
+- What Spatium asks of its own engine, set 2026-12-14: nothing in Python drives the compiler or checks the tree;
+  the laws reach every line of the library's host code, and the device code through the programs lowered from the
+  IR, each checked against the hand-written shader it replaces until that file is deleted.
+
 ## What is measured, good and bad
 
 - Over numbers a chain space collapses: 9 765 625 paths at depth 10 reach 13 836 states, and a learned

@@ -1,21 +1,88 @@
 [
  {
   "kind": "breaks a law of its neighbours",
-  "space": "S2xS2",
-  "claim": "d(p,exp(p,u/2)) <= 2*d(p,exp(p,u))",
+  "space": "H2-derived",
+  "claim": "d(p,exp(p,u)) = d(p,exp(p,-u))",
+  "laws": 3,
+  "examples": [
+   "d(p,exp(p,u)) = d(p,exp(p,-u))",
+   "-log(p,exp(p,u)) = log(p,exp(p,-u))",
+   "log(p,exp(p,u)) = -log(p,exp(p,-u))"
+  ],
+  "check": "rsc_laws hold rsc/spatium/laws.json H2-derived"
+ },
+ {
+  "kind": "breaks a law of its neighbours",
+  "space": "S2-derived",
+  "claim": "d(p,q) <= (d(p,r)+d(q,r))",
   "laws": 2,
   "examples": [
-   "d(p,exp(p,u/2)) <= 2*d(p,exp(p,u))",
-   "d(p,exp(p,w/2)) <= 2*d(p,exp(p,w))"
+   "d(p,q) <= (d(p,r)+d(q,r))",
+   "(d(p,q)+d(q,q)) <= (d(p,r)+d(q,r))"
   ],
-  "check": "rsc_laws hold rsc/spatium/laws.json S2xS2",
-  "triaged": "a compact space: past the cut locus exp(p, u) can come back near p while exp(p, u/2) does not, so the law is local; whether a long sample lands there depends on how u splits between the factors"
+  "check": "rsc_laws hold rsc/spatium/laws.json S2-derived"
+ },
+ {
+  "kind": "breaks a law of its neighbours",
+  "space": "S2xE1",
+  "claim": "0 = d(q,q)",
+  "laws": 5,
+  "examples": [
+   "0 = d(q,q)",
+   "0 = 1/2*d(q,q)",
+   "0 = (d(p,p)+d(q,q))",
+   "0 = d(q,exp(p,log(p,q)))",
+   "d(p,r) = (d(p,r)+d(q,q))"
+  ],
+  "check": "rsc_laws hold rsc/spatium/laws.json S2xE1"
+ },
+ {
+  "kind": "breaks a law of its neighbours",
+  "space": "S2xS2",
+  "claim": "0 = d(q,q)",
+  "laws": 15,
+  "examples": [
+   "0 = d(q,q)",
+   "0 = 1/2*d(q,q)",
+   "0 = (d(p,p)+d(q,q))",
+   "0 = d(q,exp(p,log(p,q)))",
+   "d(p,q) = (d(p,q)+d(q,q))"
+  ],
+  "check": "rsc_laws hold rsc/spatium/laws.json S2xS2"
+ },
+ {
+  "kind": "breaks a law of its neighbours",
+  "space": "SPD2-affine",
+  "claim": "d(q,exp(p,2u)) <= d(exp(p,2u),q)",
+  "laws": 5,
+  "examples": [
+   "d(q,exp(p,2u)) <= d(exp(p,2u),q)",
+   "d(q,exp(p,2w)) <= d(exp(p,2w),q)",
+   "d(r,exp(p,2u)) <= d(exp(p,2u),r)",
+   "d(r,exp(p,2w)) <= d(exp(p,2w),r)",
+   "d(q,exp(p,(u+w))) <= d(exp(p,(u+w)),q)"
+  ],
+  "check": "rsc_laws hold rsc/spatium/laws.json SPD2-affine"
+ },
+ {
+  "kind": "breaks a law of its neighbours",
+  "space": "SPD2-affinexS2",
+  "claim": "0 = d(q,q)",
+  "laws": 27,
+  "examples": [
+   "0 = d(q,q)",
+   "0 = d(r,r)",
+   "0 = (d(p,p)+d(q,q))",
+   "0 = (d(p,p)+d(r,r))",
+   "2*d(q,q) <= d(q,r)"
+  ],
+  "check": "rsc_laws hold rsc/spatium/laws.json SPD2-affinexS2"
  },
  {
   "kind": "breaks a law of its neighbours",
   "space": "Sphere-implicit",
   "claim": "p = exp(q,log(q,p))",
-  "laws": 24,
+  "laws": 25,
   "examples": [
    "p = exp(q,log(q,p))",
    "p = exp(r,log(r,p))",
@@ -30,7 +97,7 @@
   "kind": "breaks a law of its neighbours",
   "space": "Torus-chart",
   "claim": "p = exp(q,log(q,p))",
-  "laws": 24,
+  "laws": 25,
   "examples": [
    "p = exp(q,log(q,p))",
    "p = exp(r,log(r,p))",
@@ -44,16 +111,15 @@
  {
   "kind": "breaks a law of its neighbours",
   "space": "Torus-typed",
-  "claim": "-log(p,exp(p,u)) = log(p,exp(p,-u))",
-  "laws": 8,
+  "claim": "d(p,exp(p,u)) = d(p,exp(p,-u))",
+  "laws": 14,
   "examples": [
+   "d(p,exp(p,u)) = d(p,exp(p,-u))",
+   "d(p,exp(p,u)) <= d(p,exp(p,-u))",
+   "d(p,exp(p,w)) = d(p,exp(p,-w))",
    "-log(p,exp(p,u)) = log(p,exp(p,-u))",
-   "-log(p,exp(p,w)) = log(p,exp(p,-w))",
-   "log(p,exp(p,u)) = -log(p,exp(p,-u))",
-   "log(p,exp(p,w)) = -log(p,exp(p,-w))",
-   "d(p,exp(p,2u)) <= 2*d(p,exp(p,u))"
+   "-log(p,exp(p,w)) = log(p,exp(p,-w))"
   ],
-  "check": "rsc_laws hold rsc/spatium/laws.json Torus-typed",
-  "triaged": "the law holds where the geodesic symmetry at p is an isometry -- a symmetric space -- and a torus of revolution is not one; past the cut locus the two sides are different points' logs"
+  "check": "rsc_laws hold rsc/spatium/laws.json Torus-typed"
  }
 ]
