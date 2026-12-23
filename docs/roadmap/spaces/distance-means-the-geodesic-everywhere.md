@@ -1,7 +1,7 @@
 ---
 date: 2026-10-21
 title: distance is the geodesic distance everywhere, or it is absent
-files: [include/spatium/core/access.hpp, include/spatium/spaces/parametric.hpp, include/spatium/spaces/implicit.hpp, include/spatium/mesh/geodesic.hpp, include/spatium/mesh/voronoi.hpp, rsc/spatium/gen_graph.py, rsc/spatium/graph.json, rsc/spatium/find-report.md, tests/test_minkowski.cpp, tests/test_parametric_typed.cpp, tests/test_implicit_typed.cpp, docs/connectivity.md, tests/connectivity/expected.hpp]
+files: [include/spatium/core/access.hpp, include/spatium/spaces/parametric.hpp, include/spatium/spaces/implicit.hpp, include/spatium/mesh/geodesic.hpp, include/spatium/mesh/voronoi.hpp, rsc/spatium/gen_graph.cpp, rsc/spatium/graph.json, rsc/spatium/find-report.md, tests/test_minkowski.cpp, tests/test_parametric_typed.cpp, tests/test_implicit_typed.cpp, docs/connectivity.md, tests/connectivity/expected.hpp]
 open:
   - the erased ParametricSurface and ImplicitSurface have no distance at all: their log is a retraction, and |log|_g of it is neither symmetric nor subadditive (it failed the metric axioms over Real50 in a CI build); the chord is `chord_distance`, and the matrix probes and the mesh edge lengths use it for them
   - frechet_mean has nothing to minimise on an erased surface, so its cells there are L1

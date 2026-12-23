@@ -1,0 +1,196 @@
+Business Source License 1.1
+
+Parameters
+
+Licensor:             Vaniell0
+
+Licensed Work:        The contents of the rsc/core/ directory of spatium (https://github.com/Vaniell0/spatium), in each
+                      version the Licensor makes publicly available under this
+                      License, including modified versions of it. The Licensed
+                      Work is (c) 2026 Vaniell0. The other parts of spatium (https://github.com/Vaniell0/spatium),
+                      and versions of the rsc/core/ directory that the Licensor made
+                      available under the Apache License, Version 2.0, are not
+                      the Licensed Work.
+
+Additional Use Grant: You may make any use of the Licensed Work, including
+                      production use, internal use and use in continuous
+                      integration, provided that each time You Release
+                      Analysed Software You Publish its Release Outputs as set
+                      out below. By Releasing Analysed Software after using
+                      the Licensed Work on it You agree to these conditions.
+
+                      1. Definitions.
+
+                      "Analysed Software" means any software, other than the
+                      Licensed Work itself, that the Licensed Work has been
+                      used to analyse, test, check, transform or modify,
+                      whether directly or through an adapter, harness or other
+                      program built from or linked with the Licensed Work.
+
+                      "Release" means making a version of Analysed Software, in
+                      source or executable form, available to anyone outside
+                      Your organisation: publishing it, distributing or
+                      shipping it (including in a device or as part of another
+                      product), or letting others use its functionality over a
+                      network, for example as a hosted service. Your
+                      organisation includes Your affiliates under common
+                      control and the employees and contractors working for
+                      them on Your behalf. Use within Your organisation alone
+                      is not a Release.
+
+                      "Release Outputs" means the laws the Licensed Work, or a
+                      modified version of it, has discovered or checked for
+                      the Released version of the Analysed Software or for any
+                      earlier version it was developed from since the previous
+                      Release: the equalities, inequalities, invariants and
+                      other properties of that software, each with where it
+                      holds, exactly as the Licensed Work records them (its law
+                      records, such as laws.json), without renaming,
+                      obfuscating or otherwise altering the names of
+                      functions, types or other identifiers they contain, and
+                      without removing laws. Generated tests, reports,
+                      verdicts and code changes are not Release Outputs.
+                      Credentials, keys and personal data are not Release
+                      Outputs and may be removed, provided the rest stays
+                      complete and usable.
+
+                      "Publish" means to make the Release Outputs available to
+                      the general public over the Internet, at no charge,
+                      without registration, access control or other
+                      restriction, identifying the Released version (for
+                      example, by version number or commit), and to keep them
+                      so available for as long as that version is Released
+                      and for at least one year after, under an Open Licence.
+
+                      "Open Licence" means CC0 1.0 or CC BY 4.0.
+
+                      2. Window. Release Outputs must be Published no later
+                      than thirty (30) days after the Release. Where versions
+                      are Released continuously, such as by a hosted service,
+                      it is enough to Publish, at least once every thirty (30)
+                      days, the Release Outputs of every version Released
+                      since the last Publication.
+
+                      3. Releases by others. If You use the Licensed Work on
+                      software for someone else, or someone uses it for You,
+                      the Release Outputs of that software are covered by
+                      these conditions when it is Released by either of You.
+
+                      4. Public projects. Release Outputs that are visible to
+                      the public, under an Open Licence, in a publicly
+                      accessible repository or continuous-integration system
+                      of the Analysed Software are deemed Published for as
+                      long as they remain so visible.
+
+                      5. Production use on Released software. For the
+                      purposes of this License, use of the Licensed Work on
+                      Analysed Software that is later Released is production
+                      use of the Licensed Work. Use on software that is never
+                      Released is permitted by this grant without condition.
+
+                      6. Cure. If You fail to Publish Release Outputs without
+                      knowing it, You remain within this grant if You Publish
+                      them within thirty (30) days of learning of the failure.
+
+                      7. Outputs are not the Licensed Work. The Licensor claims
+                      no copyright in Release Outputs or other results of the
+                      Licensed Work by reason of this License. To the extent
+                      such a result contains a portion of the Licensed Work,
+                      such as a template, the Licensor licenses that portion to
+                      You under CC0 1.0.
+
+                      8. No other limitation. This grant adds a permission. It
+                      does not limit the rights to copy, modify, create
+                      derivative works of, redistribute and make
+                      non-production use of the Licensed Work granted above.
+
+                      Releasing Analysed Software without Publishing its
+                      Release Outputs requires a commercial license from the
+                      Licensor.
+
+Change Date:          Four years from the date the Licensor first makes each
+                      version of the Licensed Work publicly available under
+                      this License.
+
+Change License:       Apache License, Version 2.0 (Apache-2.0).
+
+For information about alternative licensing arrangements for the Licensed
+Work, please contact https://github.com/Vaniell0.
+
+Notice
+
+The Business Source License (this document, or the "License") is not an Open
+Source license. However, the Licensed Work will eventually be made available
+under an Open Source License, as stated in this License.
+
+Business Source License 1.1
+
+License text copyright © 2017 MariaDB Corporation Ab, All Rights Reserved.
+"Business Source License" is a trademark of MariaDB Corporation Ab.
+
+Terms
+
+The Licensor hereby grants you the right to copy, modify, create derivative
+works, redistribute, and make non-production use of the Licensed Work. The
+Licensor may make an Additional Use Grant, above, permitting limited
+production use.
+
+Effective on the Change Date, or the fourth anniversary of the first publicly
+available distribution of a specific version of the Licensed Work under this
+License, whichever comes first, the Licensor hereby grants you rights under
+the terms of the Change License, and the rights granted in the paragraph
+above terminate.
+
+If your use of the Licensed Work does not comply with the requirements
+currently in effect as described in this License, you must purchase a
+commercial license from the Licensor, its affiliated entities, or authorized
+resellers, or you must refrain from using the Licensed Work.
+
+All copies of the original and modified Licensed Work, and derivative works
+of the Licensed Work, are subject to this License. This License applies
+separately for each version of the Licensed Work and the Change Date may vary
+for each version of the Licensed Work released by Licensor.
+
+You must conspicuously display this License on each original or modified copy
+of the Licensed Work. If you receive the Licensed Work in original or
+modified form from a third party, the terms and conditions set forth in this
+License apply to your use of that work.
+
+Any use of the Licensed Work in violation of this License will automatically
+terminate your rights under this License for the current and all other
+versions of the Licensed Work.
+
+This License does not grant you any right in any trademark or logo of
+Licensor or its affiliates (provided that you may use a trademark or logo of
+Licensor as expressly required by this License).
+
+TO THE EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSED WORK IS PROVIDED ON
+AN “AS IS” BASIS. LICENSOR HEREBY DISCLAIMS ALL WARRANTIES AND CONDITIONS,
+EXPRESS OR IMPLIED, INCLUDING (WITHOUT LIMITATION) WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, AND
+TITLE.
+
+MariaDB hereby grants you permission to use this License’s text to license
+your works, and to refer to it using the trademark “Business Source License”,
+as long as you comply with the Covenants of Licensor below.
+
+Covenants of Licensor
+
+In consideration of the right to use this License’s text and the “Business
+Source License” name and trademark, Licensor covenants to MariaDB, and to all
+other recipients of the licensed work to be provided by Licensor:
+
+1. To specify as the Change License the GPL Version 2.0 or any later version,
+   or a license that is compatible with GPL Version 2.0 or a later version,
+   where “compatible” means that software provided under the Change License can
+   be included in a program with software provided under GPL Version 2.0 or a
+   later version. Licensor may specify additional Change Licenses without
+   limitation.
+
+2. To either: (a) specify an additional grant of rights to use that does not
+   impose any additional restriction on the right granted in this License, as
+   the Additional Use Grant; or (b) insert the text “None”.
+
+3. To specify a Change Date.
+
+4. Not to modify this License in any other way.

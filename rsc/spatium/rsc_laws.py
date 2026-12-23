@@ -18,7 +18,8 @@ product is data -- laws.json -- and what reads it:
                    keep, and arithmetic a space's tangent does not have
 
 `check` is the regression: the laws of laws.json evaluated again, only on the spaces asked, and any
-change of where a law holds or is defined fails it. Its cost is one column per space, so a change
+change of where a law holds or is defined fails it -- `rsc_laws hold`, which ctest runs a space a test
+(`ctest -L rsc`); this script adds only the spaces a revision's change reaches (`--changed`). Its cost is one column per space, so a change
 pays for the spaces it touches and the snapshot does not grow with every run.
 
 Run inside `nix develop` from the repository root.
@@ -144,7 +145,7 @@ def report(data, tasks):
     mapped = [s for s in spaces if s in concepts]
     named = sorted(set().union(*concepts.values()))
     out = ["# Laws of the spaces", "",
-           "Written by `rsc/spatium/rsc_laws.py discover`; checked by `rsc_laws.py check`. Terms up to size "
+           "Written by `rsc/spatium/rsc_laws.py discover`; checked by ctest (`rsc_laws_<space>`, `rsc_laws hold`). Terms up to size "
            f"{data['max_size']} over log, exp, the metric and the distance, {data['terms']} kept and {data['merged']} merged, "
            f"on {len(spaces)} spaces of the connectivity matrix, {data['tuples']} inputs each.", "",
            f"{len(data['laws'])} laws in {len(classes(data))} classes. A class is the set of spaces a law holds on; "
@@ -205,30 +206,6 @@ def changed_spaces(rev):
     return hit
 
 
-def changes_of(data, asked, rows):
-    """Where a law's holding or being defined differs from the snapshot, on the spaces asked.
-
-    `rows` are rsc_laws check's lines: a law's index, then a 0/1 per space asked for whether it
-    holds there and whether it is defined there."""
-    spaces = data["spaces"]
-    column = {s: spaces.index(s) for s in asked}
-    changes = []
-    for row in rows:
-        i, hold, defined = row.split("\t")
-        law = data["laws"][int(i)]
-        for k, s in enumerate(asked):
-            was_h = law["hold"] == "all" or law["hold"][column[s]] == "1"
-            was_d = law["defined"] == "all" or law["defined"][column[s]] == "1"
-            if law["hold"] == "all" and defined[k] == "0":
-                was_d = was_h = False   # a law of every space where it can be asked: undefined is no change
-            now_h, now_d = hold[k] == "1", defined[k] == "1"
-            if (was_h, was_d) != (now_h, now_d):
-                what = "held, now fails" if was_h and not now_h else "failed, now holds" if now_h and not was_h else \
-                    "is now defined" if now_d else "is no longer defined"
-                changes.append(f"{s}: {law['lhs']} {law['rel']} {law['rhs']} {what}")
-    return changes
-
-
 def check(only, changed):
     data = json.loads(LAWS.read_text())
     spaces = data["spaces"]
@@ -240,19 +217,15 @@ def check(only, changed):
         print("no space's headers changed: nothing to check")
         return 0
     asked = sorted(set(asked), key=spaces.index)   # the order rsc_laws prints its columns in
-    lines = [f"{i}\t{l['lhs_form']}\t{l['rel']}\t{l['rhs_form']}" for i, l in enumerate(data["laws"])]
     with tempfile.TemporaryDirectory() as work:
         exe = build(pathlib.Path(work))
-        r = subprocess.run([str(exe), "check", *asked], input="\n".join(lines) + "\n", capture_output=True, text=True)
-        if r.returncode:
-            sys.exit("rsc_laws check failed:\n" + r.stderr[-4000:])
-    changes = changes_of(data, asked, r.stdout.splitlines())
-    print(f"{len(data['laws'])} laws checked on {len(asked)} spaces ({', '.join(asked)}): {len(changes)} changes")
-    for c in changes:
-        print("  " + c)
-    if changes:
+        r = subprocess.run([str(exe), "hold", str(LAWS), *asked], capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        sys.exit("rsc_laws hold failed:\n" + r.stderr[-4000:])
+    print(r.stdout, end="")
+    if r.returncode:
         print("A law that now fails is a regression; one that now holds is a gain -- run `rsc_laws.py discover` to take it.")
-    return 1 if changes else 0
+    return r.returncode
 
 
 def missing():

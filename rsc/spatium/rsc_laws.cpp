@@ -375,12 +375,15 @@ int run(int max_size, const char* derivations = nullptr) {
 // prefix form, tab-separated -- and evaluated on the named spaces alone: for each, an id and on
 // which of those spaces it holds and is defined. What `discover` found once is checked again column
 // by column, so a change pays for the spaces it touches, not for the whole enumeration.
-int check(const std::vector<std::string>& only) {
+// With `record`, the laws are read from that file instead and compared with where it says they held (`hold`), on
+// every space when none is named.
+int check(const std::vector<std::string>& only, const char* record = nullptr) {
     World w;
     w.tol = TOL;
     all_spaces(w);
-    std::erase_if(w.spaces, [&](const auto& s) { return std::find(only.begin(), only.end(), s->name) == only.end(); });
-    if (w.spaces.size() != only.size()) {
+    if (!(record && only.empty()))
+        std::erase_if(w.spaces, [&](const auto& s) { return std::find(only.begin(), only.end(), s->name) == only.end(); });
+    if (!(record && only.empty()) && w.spaces.size() != only.size()) {
         std::fprintf(stderr, "rsc_laws check: a space named is not one of the matrix's\n");
         return 2;
     }
@@ -442,19 +445,22 @@ int check(const std::vector<std::string>& only) {
         return int(w.pool.size()) - 1;
     };
 
-    return rsc::laws::check(w, [&](const std::string& side) {
+    const auto read = [&](const std::string& side) {
         std::size_t at = 0;
         return parse(side, at);
-    });
+    };
+    return record ? rsc::laws::hold(w, record, read) : rsc::laws::check(w, read);
 }
 
 }  // namespace laws
 
 // rsc_laws [max size]            discover: enumerate, print the laws as JSON
 // rsc_laws check space...        check: laws on stdin, evaluated on those spaces alone
+// rsc_laws hold laws.json [space...]   the recorded laws again, on those spaces (all if none); fails on any change
 // rsc_laws missing               the arithmetic each space's tangent lacks, a line each, no enumeration
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "check") return laws::check(std::vector<std::string>(argv + 2, argv + argc));
+    if (argc > 2 && std::string(argv[1]) == "hold") return laws::check(std::vector<std::string>(argv + 3, argv + argc), argv[2]);
     if (argc > 1 && std::string(argv[1]) == "missing") {
         laws::World w;
         laws::all_spaces(w);

@@ -49,7 +49,7 @@ search is both the teacher of what is learned and its second check.
 
 | quarter | what it does | built | where |
 |---|---|---|---|
-| synthesise | finds a route that is missing, or cheaper than the reference | routes over the typed graph, run and certified; particular analytic solutions on an interval, in pieces where one expression does not reach the tolerance; the laws of the spaces, found by enumeration | `rsc/core/graph.hpp`, `rsc/spatium/rsc_find.py`, `rsc/spatium/rsc_laws.py`; the synthesis of particular solutions in `include/spatium/answer/synthesis.hpp`, in the library because the site's page calls it |
+| synthesise | finds a route that is missing, or cheaper than the reference | routes over the typed graph, run and certified; particular analytic solutions on an interval, in pieces where one expression does not reach the tolerance; the laws of the spaces, found by enumeration | `rsc/core/graph.hpp`, `rsc/spatium/find.hpp`, `rsc/spatium/rsc_laws.py`, `rsc/spatium/categorical_laws.hpp` (the laws of the distributions sized at run time in double, float and Interval); the synthesis of particular solutions in `include/spatium/answer/synthesis.hpp`, in the library because the site's page calls it |
 | certify | says where and how strongly a route agrees with the reference | pairs of paths with the bound each path promises; certificates on a dense sample; numbers whose proved digits are counted by `Interval`; a judge that takes a change only on checks | `tests/symmetry/`, `include/spatium/core/interval.hpp`, `rsc/spatium/rsc_judge.py` |
 | lower | the same route in a cheaper form, checked by a pair against the form before | IR fields lowered to POD and GLSL, the interpreter against the lowered form | `include/spatium/io/field_glsl.hpp` |
 | learn | keeps a memory of searches that makes the next one cheaper | the tree search makes the targets (the distribution of its visits, the result of a game); a student is fitted to them and distilled down to the cheapest rung that still agrees with the search, its cost counted in bits; the derivations of the laws written out as training items | `rsc/core/tree_search.hpp`, `rsc/spatium/rsc_laws.py`; the models it fits are the library's |
@@ -168,8 +168,8 @@ without the model in the loop.
 ## Where things are
 
 `rsc/core` is generic: a typed graph with the query for routes, and the tree search; it includes nothing of the
-library. `rsc/spatium` binds it to this library: the graph (`gen_graph.py`), the routes and their witness pairs
-(`rsc_find.py`), the laws, the judge and the fixer, each described in the root `CLAUDE.md`. The answer door the
+library. `rsc/spatium` binds it to this library: the graph (`gen_graph`), the routes and their witness pairs
+(`rsc_find`), the laws, the judge and the fixer, each described in the root `CLAUDE.md`. The answer door the
 site calls, with the synthesis it runs, lives in the library, `include/spatium/answer/`: the boundary is who waits,
 not whether there is a search. What runs while a person waits, bounded and reproducible, is the library's; open-ended
 search, learning and the loop over a project are `rsc/`, and what they find reaches the door as artifacts. The design not built yet, the

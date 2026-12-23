@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BUSL-1.1
 #pragma once
 // A typed graph of a library, and the question "by what routes can I get this?" asked of it.
 //
@@ -24,7 +25,7 @@
 //
 // This header is the generic core: it knows nothing of the library it describes, includes nothing
 // of it, and reads the graph from JSON (rsc/spatium/graph.json is the library's, written by
-// rsc/spatium/gen_graph.py). CI greps rsc/core for any include of the library.
+// rsc/spatium/gen_graph.cpp). CI greps rsc/core for any include of the library.
 
 #include <algorithm>
 #include <cstddef>

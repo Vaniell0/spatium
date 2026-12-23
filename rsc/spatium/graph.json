@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generator": "rsc/spatium/gen_graph.py",
+  "generator": "rsc/spatium/gen_graph.cpp",
   "nodes": [
     {"id": "AbelianGroup", "kind": "concept", "cpp": "spatium::algebra::AbelianGroup", "header": "algebra/concepts.hpp", "arity": 1},
     {"id": "BanachSpace", "kind": "concept", "cpp": "spatium::BanachSpace", "header": "core/concepts.hpp", "arity": 1},
