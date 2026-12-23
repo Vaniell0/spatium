@@ -254,3 +254,4 @@ stale	docs/roadmap/tooling/README.md	test_block_b_finish.cpp
 stale	docs/roadmap/tooling/README.md	test_block_c_close.cpp
 stale	docs/roadmap/tooling/README.md	test_block_d_start.cpp
 stale	docs/roadmap/views/small-details-the-owner-named.md	keys.ts
+law_map.py	a tool of another project (rsc-sqlite/tools), named where the core law_map.hpp comes from

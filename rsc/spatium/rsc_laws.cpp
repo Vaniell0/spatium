@@ -32,17 +32,22 @@
 #include "probes.hpp"
 
 #include "../core/law_engine.hpp"
+#include "../core/law_map.hpp"
+#include "../core/coverage.hpp"
 #include "../core/tree_search.hpp"
 
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <cctype>
+#include <chrono>
 #include <set>
 #include <filesystem>
 #include <bit>
 #include <cstdint>
 #include <functional>
+#include <typeinfo>
 #include <iostream>
 #include <stdexcept>
 #include <map>
@@ -398,21 +403,32 @@ bool space_ops(const std::string& t) {
            t.find("d(") != std::string::npos || t.find("g_") != std::string::npos;
 }
 
-template<class... Spcs> void add_spaces(World& w, const std::vector<std::string>& names) {
-    std::size_t i = 0;
-    (w.spaces.push_back(std::make_unique<Impl<Spcs>>(names[i++])), ...);
-}
+// The matrix's spaces, named once by their types: `Impl<the type>` is what the -O0 IR spells, so a function reached
+// from a changed line is a space's when its name carries that. The world is built from the same list.
+const std::vector<std::string> space_names = {"E1", "E3", "E4", "S1", "S2", "S3", "S7", "H1", "H2", "H4", "S2xE1", "SPD2-logE",
+    "SPD2-affine", "Torus-chart", "Torus-typed", "Sphere-implicit", "Sphere-implicit-typed", "S2-derived", "H2-derived",
+    "Cylinder-ADL", "S2xH2", "H2xE3", "S2xS2", "SPD2-affinexS2", "CylinderxE3"};
+std::map<std::string, std::string> space_type;
+template<class... Spcs> struct Spaces {
+    static void name() {
+        std::size_t i = 0;
+        ((space_type[space_names[i++]] = typeid(Spcs).name()), ...);
+    }
+    static void add(World& w) {
+        std::size_t i = 0;
+        (w.spaces.push_back(std::make_unique<Impl<Spcs>>(space_names[i++])), ...);
+    }
+};
+using AllSpaces = Spaces<connectivity::E1, connectivity::E3, connectivity::E4, connectivity::S1, connectivity::S2,
+                         connectivity::S3, connectivity::S7, connectivity::H1, connectivity::H2, connectivity::H4,
+                         connectivity::S2xE1, connectivity::SPDLogE, connectivity::SPDAff, connectivity::TorusChart,
+                         connectivity::TorusTyped, connectivity::SphereLevelSet, connectivity::SphereLevelSetTyped,
+                         connectivity::S2Derived, connectivity::H2Derived, connectivity::CylinderADL, connectivity::S2xH2,
+                         connectivity::H2xE3, connectivity::S2xS2, connectivity::SPDAffxS2, connectivity::CylxE3>;
 
 void all_spaces(World& w) {
-    add_spaces<connectivity::E1, connectivity::E3, connectivity::E4, connectivity::S1, connectivity::S2,
-               connectivity::S3, connectivity::S7, connectivity::H1, connectivity::H2, connectivity::H4,
-               connectivity::S2xE1, connectivity::SPDLogE, connectivity::SPDAff, connectivity::TorusChart,
-               connectivity::TorusTyped, connectivity::SphereLevelSet, connectivity::SphereLevelSetTyped,
-               connectivity::S2Derived, connectivity::H2Derived, connectivity::CylinderADL, connectivity::S2xH2,
-               connectivity::H2xE3, connectivity::S2xS2, connectivity::SPDAffxS2, connectivity::CylxE3>(
-        w, {"E1", "E3", "E4", "S1", "S2", "S3", "S7", "H1", "H2", "H4", "S2xE1", "SPD2-logE", "SPD2-affine",
-            "Torus-chart", "Torus-typed", "Sphere-implicit", "Sphere-implicit-typed", "S2-derived", "H2-derived",
-            "Cylinder-ADL", "S2xH2", "H2xE3", "S2xS2", "SPD2-affinexS2", "CylinderxE3"});
+    AllSpaces::name();
+    AllSpaces::add(w);
     w.key_spaces = {1, 4, 8, 12, 20};   // E3, S2, H2, SPD2-affine, S2xH2: closed forms
 }
 
@@ -949,11 +965,140 @@ int hunt(const std::string& record, const std::string& name, int budget, const s
     return h.breaks.empty() ? 0 : 1;
 }
 
+// The spaces a change reaches by functions: the -O0 IR of this program (with debug lines) says which functions a
+// changed line is in, the call graph says which functions reach them, and a function named for a space's
+// implementation is that space's. Where the reach by functions cannot be trusted the caller is told (`fallback`):
+// a changed line of code that is in no function (a constant at namespace scope, a template parameter, a class's
+// layout), or a removal, which the diff names by no line of the new side.
+std::set<std::string> functions_reach(const std::string& ir, const std::filesystem::path& root, const std::string& rev,
+                                      bool& fallback) {
+    std::ifstream in(ir);
+    if (!in) throw std::runtime_error("cannot read the IR " + ir);
+    const rsc::law_map::CallGraph g = rsc::law_map::CallGraph::read(in);
+    int code = 0;
+    const std::string diff = run_out("git -C '" + root.string() + "' diff -U0 " + rev, code);
+    if (code) throw std::runtime_error("git diff " + rev + " failed");
+    const auto changed = rsc::coverage::changed_lines(diff);
+    std::size_t added = 0, removed = 0;
+    for (std::size_t at = 0; (at = diff.find('\n', at)) != std::string::npos; ++at) {
+        const char c = at + 1 < diff.size() ? diff[at + 1] : 0, n = at + 2 < diff.size() ? diff[at + 2] : 0;
+        if (c == '+' && n != '+') ++added;
+        if (c == '-' && n != '-') ++removed;
+    }
+    fallback = removed > added;
+    std::set<std::string> hit;
+    // the tool itself and the probes' support are every space's: a change there is asked of all
+    for (const std::string& own : {"rsc/spatium/rsc_laws.cpp", "tests/connectivity/probes.hpp"})
+        if (changed.count(own)) fallback = true;
+    for (const auto& [file, lines] : changed) {
+        std::set<int> claimed;
+        for (const auto& [name, f] : g.fns) {
+            if (!f.file.empty() && f.file.size() >= file.size() && f.file.compare(f.file.size() - file.size(), file.size(), file) == 0)
+                for (int l : lines)
+                    // a function's signature line is its own too: no instruction names it
+                    if (f.lines.count(l) || l == f.line) { hit.insert(name); claimed.insert(l); }
+        }
+        if (claimed.size() == lines.size()) continue;
+        std::ifstream src(root / file);
+        if (!src) { fallback = true; continue; }
+        std::string text;
+        for (int n = 1; std::getline(src, text); ++n) {
+            if (!lines.count(n) || claimed.count(n)) continue;
+            const auto a = text.find_first_not_of(" \t");
+            const std::string t = a == std::string::npos ? "" : text.substr(a);
+            if (t.empty() || t.rfind("//", 0) == 0 || t.rfind("/*", 0) == 0 || t[0] == '*') continue;   // a comment or a blank line
+            fallback = true;
+        }
+    }
+    const std::set<std::string> reach = g.reaching(hit);
+    if (space_type.empty()) AllSpaces::name();
+    std::set<std::string> out;
+    for (const auto& name : reach)
+        for (const auto& [space, type] : space_type)
+            if (name.find("ImplI" + type) != std::string::npos) out.insert(space);
+    return out;
+}
+
+// The changes of the recorded laws on the spaces named, as data: a line a change (`space: lhs = rhs what`), none
+// when the record still holds there. The columns a change reaches, asked again.
+std::vector<std::string> changes_in(const std::vector<std::string>& only, const char* record) {
+    laws::World w;
+    w.tol = TOL;
+    laws::all_spaces(w);
+    if (!only.empty())
+        std::erase_if(w.spaces, [&](const auto& s) { return std::find(only.begin(), only.end(), s->name) == only.end(); });
+    if (!only.empty() && w.spaces.size() != only.size())
+        throw std::runtime_error("rsc_laws delta: a space named is not one of the matrix's");
+    w.key_spaces.clear();
+    laws::atoms(w, false);
+    const auto read = laws::reader(w);
+    return rsc::laws::changes(w, rsc::laws::read_record(record), read);
+}
+
+// rsc_laws delta laws.json ROOT REV [--verify]
+//   The laws changed since REV, asked only of the spaces the change reaches (the include closure of their headers, as
+//   `changed` names them): the delta of one change, as JSON. With --verify the same laws are asked of every space too,
+//   and the two are compared: a space the change does not reach whose laws moved means the reach is wrong. Prints
+//   the seconds of each, and fails on a difference.
+int laws_delta(const char* record, const char* root, const char* rev, bool verify, const char* ir) {
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    std::vector<std::string> reached = laws::changed_spaces(root, rev);
+    std::string by = "include closure";
+    bool fallback = false;
+    if (ir) {
+        bool fb = false;
+        const std::set<std::string> f = functions_reach(ir, root, rev, fb);
+        if (fb) by = "include closure (the change is outside the functions' lines)";
+        else { reached.assign(f.begin(), f.end()); by = "functions"; }
+        fallback = fb;
+    }
+    // a change that reaches no space is asked of none: an empty list would mean every space
+    const std::vector<std::string> d = reached.empty() ? std::vector<std::string>{} : changes_in(reached, record);
+    const double d_s = std::chrono::duration<double>(clock::now() - t0).count();
+    int code = 0;
+    double f_s = 0;
+    std::size_t n_all = 0;
+    const std::size_t n_spaces = rsc::laws::read_record(record).spaces.size();
+    std::vector<std::string> missed;
+    if (verify) {
+        const auto t1 = clock::now();
+        const std::vector<std::string> all = changes_in({}, record);
+        f_s = std::chrono::duration<double>(clock::now() - t1).count();
+        n_all = all.size();
+        const std::set<std::string> dd(d.begin(), d.end());
+        for (const auto& c : all)
+            if (!dd.contains(c)) missed.push_back(c);
+        code = d.size() != all.size() || !missed.empty();
+    }
+    const auto str = [](const std::string& x) { return rsc::laws::json_string(x); };
+    std::printf("{\"rev\": %s, \"by\": %s, \"spaces\": %zu, \"reached\": [", str(rev).c_str(), str(by).c_str(), n_spaces);
+    for (std::size_t i = 0; i < reached.size(); ++i) std::printf("%s%s", i ? ", " : "", str(reached[i]).c_str());
+    std::printf("], \"changes\": [");
+    for (std::size_t i = 0; i < d.size(); ++i) std::printf("%s%s", i ? ", " : "", str(d[i]).c_str());
+    std::printf("]");
+    if (verify) {
+        std::sort(missed.begin(), missed.end());
+        std::printf(", \"seconds\": {\"delta\": %.2f, \"full\": %.2f}, \"full_changes\": %zu, \"reach_missed\": [", d_s, f_s, n_all);
+        for (std::size_t i = 0; i < missed.size(); ++i) std::printf("%s%s", i ? ", " : "", str(missed[i]).c_str());
+        std::printf("]");
+    }
+    std::printf("}\n");
+    if (verify)
+        std::fprintf(stderr, "delta: %zu of %zu spaces reached, %zu changes in %.1f s; every space: %zu changes in %.1f s; %zu where the reach does not go\n",
+                     reached.size(), n_spaces, d.size(), d_s, n_all, f_s, missed.size());
+    return code;
+}
+
 }  // namespace laws
 
 // rsc_laws discover ROOT [max size]   enumerate (7 by default), write laws.json, tasks.json, laws-report.md under ROOT
 // rsc_laws write ROOT [--check]       the last two again from laws.json (a triage changed); --check fails where any differs
 // rsc_laws changed ROOT REV           the spaces a change since REV reaches, a line each
+// rsc_laws delta laws.json ROOT REV [--verify] [--ir FILE]
+//                                the changes since REV asked of the reached spaces only, as JSON; --verify asks every space
+//                                too and fails where the two differ; --ir is this program's -O0 -g IR, with which the reach is by
+//                                functions (what a changed line is in, and what reaches it) instead of by the include closure
 // rsc_laws [max size]            discover: enumerate, print the laws as JSON
 // rsc_laws check space...        check: laws on stdin, evaluated on those spaces alone
 // rsc_laws hold laws.json [space...]   the recorded laws again, on those spaces (all if none); fails on any change
@@ -973,6 +1118,10 @@ int main(int argc, char** argv) {
         if (argc > 2 && std::string(argv[1]) == "write")
             return laws::write_record(laws::parse_file(std::filesystem::path(argv[2]) / "rsc/spatium/laws.json"), argv[2],
                                       argc > 3 && std::string(argv[3]) == "--check");
+        if (argc > 4 && std::string(argv[1]) == "delta")
+            return laws::laws_delta(argv[2], argv[3], argv[4],
+                                     std::find(argv + 5, argv + argc, std::string("--verify")) != argv + argc,
+                                     [&] { auto it = std::find(argv + 5, argv + argc, std::string("--ir")); return it != argv + argc && ++it != argv + argc ? *it : nullptr; }());
         if (argc > 3 && std::string(argv[1]) == "changed") {
             for (const auto& s : laws::changed_spaces(argv[2], argv[3])) std::printf("%s\n", s.c_str());
             return 0;
@@ -987,6 +1136,12 @@ int main(int argc, char** argv) {
         for (auto& s : w.spaces)
             for (auto& m : s->missing()) std::printf("%s\t%s\n", s->name.c_str(), m.c_str());
         return 0;
+    }
+    // The bare form is `rsc_laws [max size] [derivations.jsonl]`: a size, or a number at least. Any other word was
+    // taken for a size of 0 and its argument for the derivations file, which it then wrote over (laws.json, once).
+    if (argc > 1 && !std::isdigit(static_cast<unsigned char>(argv[1][0]))) {
+        std::fprintf(stderr, "rsc_laws: unknown command %s; the bare form is a size\n", argv[1]);
+        return 2;
     }
     return laws::run(argc > 1 ? std::atoi(argv[1]) : 6, argc > 2 ? argv[2] : nullptr);
 }
