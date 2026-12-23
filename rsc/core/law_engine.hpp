@@ -723,4 +723,57 @@ template<class Sig> int hold(World<Sig>& w, const std::string& path, const std::
     return ch.empty() ? 0 : 1;
 }
 
+// A side of a law in prefix form, read into the world's pool (once per form) and its index returned. `ops` names
+// the signature's operations with their sort and arity; an atom is a term the pool already has, by its prefix form.
+template<class Sig> class FormReader {
+public:
+    using Op = typename Sig::Op;
+    using Sort = typename Sig::Sort;
+    using Ops = std::map<std::string, std::tuple<Op, Sort, std::size_t>>;
+    FormReader(World<Sig>& w, const Ops& ops) : w_(w), ops_(ops) {
+        for (int i = 0; i < int(w.pool.size()); ++i) known_[w.pool[std::size_t(i)].sexp] = i;
+    }
+    int operator()(const std::string& side) { std::size_t at = 0; return read(side, at); }
+
+private:
+    World<Sig>& w_;
+    const Ops& ops_;
+    std::map<std::string, int> known_;
+
+    int read(const std::string& src, std::size_t& at) {
+        while (at < src.size() && src[at] == ' ') ++at;
+        const std::size_t start = at;
+        if (at >= src.size()) throw std::runtime_error("a side ends early: " + src);
+        if (src[at] != '(') {
+            while (at < src.size() && src[at] != ' ' && src[at] != ')') ++at;
+            const auto it = known_.find(src.substr(start, at - start));
+            if (it == known_.end()) throw std::runtime_error("unknown atom " + src.substr(start, at - start));
+            return it->second;
+        }
+        std::size_t e = ++at;
+        while (e < src.size() && src[e] != ' ' && src[e] != ')') ++e;
+        const std::string op = src.substr(at, e - at);
+        at = e;
+        std::vector<int> args;
+        for (;;) {
+            while (at < src.size() && src[at] == ' ') ++at;
+            if (at >= src.size()) throw std::runtime_error("unclosed form in " + src);
+            if (src[at] == ')') { ++at; break; }
+            args.push_back(read(src, at));
+        }
+        const std::string form = src.substr(start, at - start);
+        if (const auto it = known_.find(form); it != known_.end()) return it->second;
+        const auto it = ops_.find(op);
+        if (it == ops_.end()) throw std::runtime_error("unknown operation " + op);
+        const auto [o, sort, arity] = it->second;
+        if (args.size() != arity) throw std::runtime_error(op + " takes " + std::to_string(arity) + " arguments: " + form);
+        Term<Sig> t{};
+        t.op = o, t.sort = sort;
+        t.text = t.sexp = form;
+        t.a = args[0], t.b = arity > 1 ? args[1] : -1;
+        w_.add({t}, false);
+        return known_[form] = int(w_.pool.size()) - 1;
+    }
+};
+
 }  // namespace rsc::laws
