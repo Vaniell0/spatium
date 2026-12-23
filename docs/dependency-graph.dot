@@ -19,7 +19,6 @@ digraph spatium_dependencies {
     "io" -> "discrete";
     "io" -> "geometry";
     "io" -> "mesh";
-    "io" -> "render";
     "io" -> "spaces";
     "io" -> "spatium";
     "mesh" -> "algebra";

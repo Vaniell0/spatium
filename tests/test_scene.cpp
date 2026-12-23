@@ -46,7 +46,7 @@ Scene<double> make_sample_scene() {
     torus.position = Vec<double, 3>{0.0, 5.0, 0.0};
     scene.objects.push_back(torus);
 
-    scene.camera = render::Camera<double>{
+    scene.camera = Camera<double>{
         .position = {0.0, -10.0, 2.0}, .target = {0.0, 0.0, 0.0},
         .up = {0.0, 0.0, 1.0}, .fov_deg = 40.0};
 

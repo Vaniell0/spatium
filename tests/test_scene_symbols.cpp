@@ -73,7 +73,7 @@ TEST_CASE("scene symbols: a thickness given by an equation is its closed form, a
     ShellScene s;
     CHECK_THAT(s.h.value, WithinULP(0.5 * (std::sqrt(2.0) - 1), 4));
     REQUIRE(s.trace.definitions().size() == 3);
-    CHECK(s.trace.definitions()[2].equation.has_value());
+    CHECK(s.trace.definitions()[2].statement.kind == bd::StatementKind::Root);
 
     // the node computes the bound thickness and keeps the written one
     const auto& node = s.trace.node(s.shell.index);
@@ -124,7 +124,7 @@ TEST_CASE("scene symbols: the scene as LaTeX says what was asked and what it cam
         "\\begin{{aligned}}\n"
         "R &= 2 \\\\\n"
         "r &= 0.5 \\\\\n"
-        "& \\left(r + h\\right)^{{2}} - 2r \\cdot r = 0,\\quad h \\in \\left[0, 1\\right] "
+        "& \\left(r + h\\right)^{{2}} - 2r \\cdot r = 0, h \\in \\left[0, 1\\right] "
         "\\;\\Rightarrow\\; h = {} \\\\\n"
         "S_{{0}} &= \\operatorname{{torus}}\\left(2, 0.5\\right) \\\\\n"
         "S_{{1}} &= \\operatorname{{offset}}\\left(S_{{0}}, h\\right)\n"

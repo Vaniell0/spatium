@@ -19,6 +19,7 @@
 #include <spatium/_export_macro.hpp>
 #ifndef SPATIUM_BUILDING_MODULE
 #  include <spatium/algebra/vector.hpp>
+#  include <spatium/io/camera.hpp>
 #  include <spatium/core/concepts.hpp>
 #  include <cmath>
 #  include <numbers>
@@ -26,13 +27,8 @@
 
 SPATIUM_EXPORT namespace spatium::render {
 
-template<Scalar T = double>
-struct Camera {
-    Vec<T, 3> position;
-    Vec<T, 3> target;
-    Vec<T, 3> up{0, 0, 1};
-    T fov_deg = T{38};
-};
+// The camera a scene describes (io/camera.hpp), under the name the ray tracers use.
+using io::Camera;
 
 // Precomputed orthonormal basis + half-FOV tangent -- built once per
 // frame, not per ray.

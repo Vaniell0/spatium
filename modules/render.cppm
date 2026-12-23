@@ -27,6 +27,7 @@ import std.compat;
 import spatium.core;
 import spatium.algebra;
 #define SPATIUM_BUILDING_MODULE 1
+#include <spatium/io/camera.hpp>
 #include <spatium/render/camera.hpp>
 #include <spatium/render/color.hpp>
 #include <spatium/render/spectral.hpp>

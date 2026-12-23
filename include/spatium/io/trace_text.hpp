@@ -3,6 +3,7 @@
 #include <spatium/_export_macro.hpp>
 #ifndef SPATIUM_BUILDING_MODULE
 #  include <spatium/io/build.hpp>
+#  include <spatium/io/document.hpp>
 #  include <spatium/io/field_text.hpp>
 #  include <bit>
 #  include <cstdint>
@@ -43,23 +44,16 @@ inline Result<std::string> to_latex(const Trace<double>& trace, std::size_t root
     using detail::TextStyle;
     std::vector<std::string> lines;
     for (const Definition<double>& d : trace.definitions()) {
-        const std::string name = detail::name_latex(d.name);
+        const std::string name = detail::name_latex(d.name());
         const std::string value = detail::number_text(d.value, TextStyle::Latex);
-        if (d.chosen) {
-            lines.push_back(std::format("{} &= {},\\quad {} \\in \\left[{}, {}\\right]", name, value, name,
-                                        detail::number_text(d.lo, TextStyle::Latex),
-                                        detail::number_text(d.hi, TextStyle::Latex)));
-            continue;
-        }
-        if (!d.equation) {
+        if (d.statement.kind == StatementKind::Value) {
             lines.push_back(std::format("{} &= {}", name, value));
             continue;
         }
-        const auto eq = to_latex(*d.equation);
-        if (!eq) return std::unexpected(eq.error());
-        lines.push_back(std::format("& {} = 0,\\quad {} \\in \\left[{}, {}\\right] \\;\\Rightarrow\\; {} = {}", *eq,
-                                    name, detail::number_text(d.lo, TextStyle::Latex),
-                                    detail::number_text(d.hi, TextStyle::Latex), name, value));
+        // a parameter or a root: the document's own row, then the number it came to
+        const auto row = to_latex(d.statement);
+        if (!row) return std::unexpected(row.error());
+        lines.push_back(std::format("& {} \\;\\Rightarrow\\; {} = {}", *row, name, value));
     }
 
     // the nodes the root reaches, in the order they were made

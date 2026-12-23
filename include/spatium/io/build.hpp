@@ -12,6 +12,7 @@
 #  include <spatium/spaces/sample.hpp>
 #  include <spatium/algebra/quaternion.hpp>
 #  include <spatium/geometry/ray_surface.hpp>
+#  include <spatium/io/document.hpp>
 #  include <spatium/io/field.hpp>
 #  include <spatium/io/field_pod.hpp>
 #  include <spatium/algebra/roots.hpp>
@@ -477,13 +478,13 @@ struct Named {
     Field<T> field() const { return Field<T>::symbol(name); }
 };
 
+// A number the scene names: the document's statement that defines it -- a value, a parameter, a root on its bracket
+// (io/document.hpp) -- and the number it came to. A scene says its names as a document does; there is no second form.
 template<Scalar T = double>
 struct Definition {
-    std::string name;
+    Statement statement;
     T value{};
-    std::optional<Field<T>> equation;   // = 0, as written; empty for a number given as it is
-    T lo{}, hi{};                       // the bracket the root was found on, or a chosen number's interval
-    bool chosen = false;                // a parameter: a number chosen on [lo, hi], which may move
+    const std::string& name() const { return statement.name; }
 };
 
 template<Scalar T = double>
@@ -780,17 +781,19 @@ public:
 
     Named<T> let(std::string name, T value) {
         claim(name);
-        definitions_.push_back({name, value, std::nullopt, T{}, T{}, false});
+        definitions_.push_back({Statement{.kind = StatementKind::Value, .name = name, .value = written(ScalarField<T>(value))}, value});
         return {std::move(name), value};
     }
 
     // `name` is the root of `equation` on [lo, hi]: a field that reads `name` and any names defined
     // before it, and nothing else. Refused, by what is wrong, where the equation reads a name
     // nothing defined, does not read `name` at all, or does not change sign on the bracket.
-    Named<T> let(std::string name, const ScalarField<T>& equation, T lo, T hi) {
+    // `as_written` is the document's line when the scene is built from one (io/document_trace.hpp), so the scene says
+    // the bracket as it was written; a program's call writes its own.
+    Named<T> let(std::string name, const ScalarField<T>& equation, T lo, T hi, const Statement* as_written = nullptr) {
         claim(name);
         ScalarField<T> e = equation;
-        for (const auto& d : definitions_) e = e.bind(d.name, ScalarField<T>(d.value));
+        for (const auto& d : definitions_) e = e.bind(d.name(), ScalarField<T>(d.value));
         const auto open = e.free_symbols();
         for (const auto& other : open)
             if (other != name)
@@ -802,17 +805,24 @@ public:
         const ScalarField<T> in_u = e.bind(name, ScalarField<T>::u());
         const auto root = find_root<T>([&](T x) { return in_u(x, T{0}); }, lo, hi);
         if (!root) throw std::invalid_argument("let(" + name + "): " + root.error().message);
-        definitions_.push_back({name, *root, equation, lo, hi, false});
+        definitions_.push_back({as_written ? *as_written
+                                           : Statement{.kind = StatementKind::Root, .name = name, .value = written(equation),
+                                                       .rhs = written(ScalarField<T>(T{0})), .lo = written(ScalarField<T>(lo)),
+                                                       .hi = written(ScalarField<T>(hi))},
+                                *root});
         return {std::move(name), *root};
     }
 
     // `name` is a parameter: `value`, chosen on [lo, hi], which a page may move along it. Refused
     // where the value is not on the interval.
-    Named<T> choose(std::string name, T value, T lo, T hi) {
+    Named<T> choose(std::string name, T value, T lo, T hi, const Statement* as_written = nullptr) {
         claim(name);
         if (!(lo <= value && value <= hi))
             throw std::invalid_argument("choose(" + name + "): the value is not on its interval");
-        definitions_.push_back({name, value, std::nullopt, lo, hi, true});
+        definitions_.push_back({as_written ? *as_written
+                                           : Statement{.kind = StatementKind::Parameter, .name = name,
+                                                       .lo = written(ScalarField<T>(lo)), .hi = written(ScalarField<T>(hi))},
+                                value});
         return {std::move(name), value};
     }
 
@@ -824,14 +834,14 @@ public:
     // field is then simplified, which changes no value (see `Field::simplified`).
     ScalarField<T> bound(const ScalarField<T>& f, const char* where) const {
         ScalarField<T> out = f;
-        for (const auto& d : definitions_) out = out.bind(d.name, ScalarField<T>(d.value));
+        for (const auto& d : definitions_) out = out.bind(d.name(), ScalarField<T>(d.value));
         refuse_open(out.free_symbols(), where);
         // a name bound to a number leaves arithmetic on constants; folded, it is one constant
         return definitions_.empty() ? out : out.simplified();
     }
 
     PointField<T> bound(PointField<T> f, const char* where) const {
-        for (const auto& d : definitions_) f = std::move(f).bind(d.name, ScalarField<T>(d.value));
+        for (const auto& d : definitions_) f = std::move(f).bind(d.name(), ScalarField<T>(d.value));
         refuse_open(f.free_symbols(), where);
         return f;
     }
@@ -845,7 +855,13 @@ private:
 
     void claim(const std::string& name) const {
         for (const auto& d : definitions_)
-            if (d.name == name) throw std::invalid_argument("let(" + name + "): already defined");
+            if (d.name() == name) throw std::invalid_argument("let(" + name + "): already defined");
+    }
+
+    // a field built in code as a document holds it: the field and its text
+    static Written written(const ScalarField<T>& f) {
+        auto text = to_text(f);
+        return Written{f, text ? *text : std::string()};
     }
 
     Handle<T> push(TraceNode<T> n) {

@@ -27,7 +27,7 @@
 #  include <spatium/geometry/intersection.hpp>
 #  include <spatium/geometry/ray_surface.hpp>
 #  include <spatium/io/json.hpp>
-#  include <spatium/render/camera.hpp>
+#  include <spatium/io/camera.hpp>
 #  include <algorithm>
 #  include <filesystem>
 #  include <fstream>
@@ -118,7 +118,7 @@ struct SceneObject {
 template<Scalar T = double>
 struct Scene {
     std::vector<SceneObject<T>> objects;
-    std::optional<render::Camera<T>> camera;
+    std::optional<Camera<T>> camera;
 };
 
 // ── Shape registry ───────────────────────────────────────────────
@@ -456,7 +456,7 @@ Result<SceneObject<T>> object_from_json(const JsonValue& j) {
 }
 
 template<Scalar T>
-JsonValue camera_to_json(const render::Camera<T>& cam) {
+JsonValue camera_to_json(const Camera<T>& cam) {
     auto j = JsonValue::object();
     j.set("position", vec3_to_json(cam.position));
     j.set("target", vec3_to_json(cam.target));
@@ -466,8 +466,8 @@ JsonValue camera_to_json(const render::Camera<T>& cam) {
 }
 
 template<Scalar T>
-Result<render::Camera<T>> camera_from_json(const JsonValue& j) {
-    render::Camera<T> cam;
+Result<Camera<T>> camera_from_json(const JsonValue& j) {
+    Camera<T> cam;
     if (auto* p = j.find("position")) {
         auto v = vec3_from_json<T>(*p, "camera.position");
         if (!v) return std::unexpected(v.error());
