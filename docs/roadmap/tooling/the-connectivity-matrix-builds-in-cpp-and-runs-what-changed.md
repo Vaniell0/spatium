@@ -5,7 +5,7 @@ files:
   - tests/connectivity/gen_connectivity.cpp
   - tests/CMakeLists.txt
   - .github/workflows/ci.yml
-  - scripts/ci_changes.py
+  - scripts/ci_changes.cpp
 open:
   - every program is still compiled on a change: the compiler is what says which cells it reached
 ---

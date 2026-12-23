@@ -19,10 +19,11 @@ concurrency:
 # hours GitHub allows (2026-10-07), twice, and a PR waited on it. The limits are well above the longest
 # run seen; `apt-get update` retries and times out on its own.
 jobs:
-  # What a change needs (scripts/ci_changes.py): documentation alone skips every build, and
+  # What a change needs (scripts/ci_changes.cpp): documentation alone skips every build, and
   # the connectivity matrix runs only for what its cells read (core/, algebra/, spaces/), and the RSC
   # checks (rsc/core free of the library, the typed graph up to date) run for rsc/ and for any header.
-  # A scheduled or manual run, or a diff that cannot be computed, runs everything.
+  # A scheduled or manual run, or a diff that cannot be computed, runs everything; on a pull request the
+  # builds that catch one class each (modules, WebAssembly, the two consumers) run only for what they read.
   changes:
     name: what the change needs
     runs-on: ubuntu-24.04
@@ -31,13 +32,15 @@ jobs:
       code: ${{ steps.f.outputs.code }}
       matrix: ${{ steps.f.outputs.matrix }}
       rsc: ${{ steps.f.outputs.rsc }}
+      extra: ${{ steps.f.outputs.extra }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - id: f
         run: |
-          python3 scripts/ci_changes.py --selftest
+          g++ -std=c++23 -O1 scripts/ci_changes.cpp -o ci_changes
+          ./ci_changes --selftest
           base=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="${{ github.event.pull_request.base.sha }}"
@@ -46,9 +49,9 @@ jobs:
           fi
           if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] \
              && git cat-file -e "$base^{commit}" 2>/dev/null; then
-            git diff --name-only "$base" HEAD | python3 scripts/ci_changes.py | tee -a "$GITHUB_OUTPUT"
+            git diff --name-only "$base" HEAD | ./ci_changes | tee -a "$GITHUB_OUTPUT"
           else
-            python3 scripts/ci_changes.py --all | tee -a "$GITHUB_OUTPUT"
+            ./ci_changes --all | tee -a "$GITHUB_OUTPUT"
           fi
 
   nix-build:
@@ -56,7 +59,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # The nix package repeats the cmake build the other jobs make, at twice the cost; a pull request is told by
+    # them, and main and the nightly also by the package.
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v4
 
@@ -72,6 +77,8 @@ jobs:
         run: |
           nix develop --command bash -c '
             cmake -B build-ci -G Ninja \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+              -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
               -DCMAKE_BUILD_TYPE=Release \
               -DSPATIUM_BUILD_VIEWER=OFF \
               -DSPATIUM_BUILD_BENCHMARKS=OFF \
@@ -94,7 +101,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.extra == 'true' || github.event_name != 'pull_request')
     steps:
       - uses: actions/checkout@v4
 
@@ -117,7 +124,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.extra == 'true' || github.event_name != 'pull_request')
     steps:
       - uses: actions/checkout@v4
 
@@ -235,7 +242,7 @@ jobs:
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo apt-get install -y --no-install-recommends \
-            gcc-15 g++-15 cmake ninja-build catch2 libeigen3-dev libboost-dev
+            gcc-15 g++-15 cmake ninja-build catch2 libeigen3-dev libboost-dev ccache
           # catch2 is not optional when SPATIUM_BUILD_TESTS is on:
           # CMakeLists.txt's find_package(Catch2 3) is REQUIRED with no
           # FetchContent fallback. (A comment here used to claim there was
@@ -246,13 +253,17 @@ jobs:
           # optional as of the SPATIUM_BOOST option -- this job installs it
           # deliberately so CI keeps gating the full test set.
 
+      - uses: ./.github/actions/ccache
+
       - name: Configure
         env:
           CC: gcc-15
           CXX: g++-15
         run: |
           cmake -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+          -DCMAKE_BUILD_TYPE=Release \
             -DSPATIUM_BUILD_VIEWER=OFF \
             -DSPATIUM_BUILD_BENCHMARKS=OFF \
             -DSPATIUM_BUILD_EXAMPLES=ON \
@@ -261,6 +272,10 @@ jobs:
 
       - name: Build
         run: cmake --build build -j
+
+      - name: What the compiler cache gave
+        if: always()
+        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
 
       - name: Test
         run: ctest --test-dir build --output-on-failure -j
@@ -294,7 +309,9 @@ jobs:
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo apt-get install -y --no-install-recommends \
-            gcc-15 g++-15 cmake ninja-build catch2 libeigen3-dev
+            gcc-15 g++-15 cmake ninja-build catch2 libeigen3-dev ccache
+
+      - uses: ./.github/actions/ccache
 
       - name: Configure
         env:
@@ -302,7 +319,9 @@ jobs:
           CXX: g++-15
         run: |
           cmake -B build-debug -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+          -DCMAKE_BUILD_TYPE=Debug \
             -DSPATIUM_BUILD_VIEWER=OFF \
             -DSPATIUM_BUILD_BENCHMARKS=OFF \
             -DSPATIUM_BUILD_EXAMPLES=OFF \
@@ -311,6 +330,10 @@ jobs:
 
       - name: Build
         run: cmake --build build-debug -j
+
+      - name: What the compiler cache gave
+        if: always()
+        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
 
       - name: Test
         run: ctest --test-dir build-debug --output-on-failure -j
@@ -337,7 +360,9 @@ jobs:
           # of the optional library features under test, and find_package
           # for it is REQUIRED.
           sudo apt-get install -y --no-install-recommends \
-            gcc-15 g++-15 cmake ninja-build catch2
+            gcc-15 g++-15 cmake ninja-build catch2 ccache
+
+      - uses: ./.github/actions/ccache
 
       - name: Configure
         env:
@@ -345,7 +370,9 @@ jobs:
           CXX: g++-15
         run: |
           cmake -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+          -DCMAKE_BUILD_TYPE=Release \
             -DSPATIUM_BUILD_VIEWER=OFF \
             -DSPATIUM_BUILD_BENCHMARKS=OFF \
             -DSPATIUM_BUILD_EXAMPLES=ON \
@@ -353,6 +380,10 @@ jobs:
 
       - name: Build
         run: cmake --build build -j
+
+      - name: What the compiler cache gave
+        if: always()
+        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
 
       - name: Test
         run: ctest --test-dir build --output-on-failure -j
@@ -380,7 +411,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.extra == 'true' || github.event_name != 'pull_request')
     steps:
       - uses: actions/checkout@v4
 
@@ -389,7 +420,9 @@ jobs:
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo apt-get install -y --no-install-recommends \
-            gcc-15 g++-15 cmake ninja-build
+            gcc-15 g++-15 cmake ninja-build ccache
+
+      - uses: ./.github/actions/ccache
 
       - name: Configure and build the standalone consumer project
         env:
@@ -402,6 +435,8 @@ jobs:
           # FETCHCONTENT_SOURCE_DIR_SPATIUM redirects it at this checkout,
           # which is the only way the job actually gates the PR.
           cmake -S examples/external-consumer -B build-consumer -G Ninja \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
             -DFETCHCONTENT_SOURCE_DIR_SPATIUM=${{ github.workspace }}
           cmake --build build-consumer -j
 
@@ -413,7 +448,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.extra == 'true' || github.event_name != 'pull_request')
     steps:
       - uses: actions/checkout@v4
 
@@ -421,7 +456,7 @@ jobs:
         run: |
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get install -y --no-install-recommends gcc-15 g++-15 cmake ninja-build
+          sudo apt-get install -y --no-install-recommends gcc-15 g++-15 cmake ninja-build ccache
 
       # The other consumer job proves FetchContent. This one proves the
       # *other* way a project picks Spatium up, and it is the one that was
@@ -435,13 +470,17 @@ jobs:
       # Deliberately a per-push job rather than something that runs on a
       # release tag. A check that only runs at a release runs once, at the
       # worst possible moment to discover it was broken.
+      - uses: ./.github/actions/ccache
+
       - name: Build and install to a prefix
         env:
           CC: gcc-15
           CXX: g++-15
         run: |
           cmake -B build-lib -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+          -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/prefix \
             -DSPATIUM_BUILD_TESTS=OFF \
             -DSPATIUM_BUILD_VIEWER=OFF \
@@ -457,6 +496,8 @@ jobs:
           CXX: g++-15
         run: |
           cmake -S examples/external-consumer -B build-fp -G Ninja \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
             -DSPATIUM_CONSUME=find_package \
             -DCMAKE_PREFIX_PATH=${{ github.workspace }}/prefix
           cmake --build build-fp -j
@@ -497,7 +538,9 @@ jobs:
           # CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS-NOTFOUND before compiling
           # a single file.
           sudo apt-get install -y --no-install-recommends \
-            clang-19 clang-tools-19 libstdc++-14-dev cmake ninja-build catch2
+            clang-19 clang-tools-19 libstdc++-14-dev cmake ninja-build catch2 ccache
+
+      - uses: ./.github/actions/ccache
 
       - name: Configure
         env:
@@ -505,7 +548,9 @@ jobs:
           CXX: clang++-19
         run: |
           cmake -B build-clang -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+          -DCMAKE_BUILD_TYPE=Release \
             -DSPATIUM_BUILD_VIEWER=OFF \
             -DSPATIUM_BUILD_BENCHMARKS=OFF \
             -DSPATIUM_BUILD_EXAMPLES=ON \
@@ -513,6 +558,10 @@ jobs:
 
       - name: Build
         run: cmake --build build-clang -j
+
+      - name: What the compiler cache gave
+        if: always()
+        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
 
       - name: Test
         run: ctest --test-dir build-clang --output-on-failure -j

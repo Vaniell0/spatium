@@ -2,7 +2,7 @@
 date: 2026-10-08
 title: The consumer rule, counted
 stage: 1
-files: [scripts/gen_consumers.py, docs/consumers-baseline.json, .github/workflows/ci.yml, scripts/ci_changes.py]
+files: [scripts/gen_consumers.py, docs/consumers-baseline.json, .github/workflows/ci.yml, scripts/ci_changes.cpp]
 open:
   - the match is by identifier, so a name shared with another thing reads as used and a type used only through `auto` or a helper reads as unused; 170 names are on the baseline and some of them are used
   - 154 names are used only by tests; they are reported, not held, because holding them would block an interface whose caller lands in the next change, and making them a ratchet is for after the existing ones are cleared
