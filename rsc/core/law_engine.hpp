@@ -93,8 +93,23 @@ inline bool rows_eq(const Rows& x, const Rows& y, double tol) {
         return true;
     });
 }
+// a <= b in the order of the coordinates, the first deciding unless equal within the tolerance: one coordinate for
+// a number, and a value a space writes as several (an integer as its high and low halves) compared as a whole.
 inline bool rows_le(const Rows& x, const Rows& y, double tol) {
-    return all_common(x, y, [tol](const auto& a, const auto& b, int) { return a[0] <= b[0] + tol * (1 + std::abs(b[0])); });
+    return all_common(x, y, [tol](const auto& a, const auto& b, int) {
+        for (std::size_t m = 0; m < a.size(); ++m) {
+            const double allow = tol * (1 + std::abs(b[m]));
+            if (a[m] < b[m] - allow) return true;
+            if (a[m] > b[m] + allow) return false;
+        }
+        return true;
+    });
+}
+// The tuples where both terms have a value: what a law that holds on a space is judged on there.
+inline int common_tuples(const Rows& x, const Rows& y) {
+    int n = 0;
+    for (std::size_t t = 0; t < x.at.size() && t < y.at.size(); ++t) n += !x.at[t].empty() && !y.at[t].empty();
+    return n;
 }
 // What merge candidates share, read on the first two tuples.
 inline double rows_key(const Rows& x) {
@@ -124,10 +139,13 @@ template<class Sig> struct World {
     std::vector<std::unique_ptr<Space<Sig>>> spaces;
     std::vector<T> pool;
     std::vector<std::pair<T, int>> ghosts;   // each merged term and the kept term it equals
+    std::vector<std::uint64_t> ghost_def;   // for each, the spaces where both it and that term are defined (the first 64)
     std::unordered_map<std::string, std::vector<int>> buckets;
 
     // Merge candidates share a key read on spaces whose operations are closed forms, where a
-    // term is defined on every tuple or on none.
+    // term is defined on every tuple or on none. A key within 1e-9 of zero is zero: rounding noise around it (1e-17,
+    // -0, -1e-17) printed apart and kept terms rows_eq calls equal from ever being compared. Two values either side of
+    // a rounding step of the third digit still fall apart; the bucket is a speed-up that can only miss a merge.
     std::vector<int> key_spaces;
     std::string key(const std::vector<const Rows*>& rows, const T& t) const {
         std::string k = std::to_string(int(t.sort)) + ":" + std::to_string(t.base);
@@ -135,6 +153,7 @@ template<class Sig> struct World {
             const double h = rows_key(*rows[i]);
             char buf[32];
             if (std::isnan(h)) std::snprintf(buf, sizeof buf, "|u");
+            else if (std::abs(h) < 1e-9) std::snprintf(buf, sizeof buf, "|0");
             else std::snprintf(buf, sizeof buf, "|%.3g", h);
             k += buf;
         }
@@ -142,7 +161,7 @@ template<class Sig> struct World {
     }
 
     // Adds a batch of terms built from the pool: evaluated on every space at once, then each kept
-    // unless it equals, wherever both are defined, a term already kept.
+    // unless it equals, wherever both are defined, a term already kept that is defined wherever it is.
     void add(std::vector<T> batch, bool merge = true) {
         std::vector<std::thread> workers;
         std::atomic<std::size_t> next{0};
@@ -163,13 +182,22 @@ template<class Sig> struct World {
                 bool met = false, differ = false;
                 for (std::size_t k = 0; k < spaces.size() && !differ; ++k) {
                     const Rows &a = spaces[k]->pool[o], &b = *rows[k];
+                    // defined where the kept term is not: merging would drop its values there, so it stays a term
+                    if (b.defined() && !a.defined()) { differ = true; break; }
                     if (!(a.defined() && b.defined())) continue;
                     if (!rows_eq(a, b, tol)) differ = true;
                     met = true;
                 }
                 if (met && !differ) { same = o; break; }
             }
-            if (same >= 0 && merge) { ghosts.emplace_back(batch[i], same); continue; }
+            if (same >= 0 && merge) {
+                std::uint64_t def = 0;
+                for (std::size_t k = 0; k < spaces.size() && k < 64; ++k)
+                    if (spaces[k]->pool[same].defined() && rows[k]->defined()) def |= std::uint64_t{1} << k;
+                ghosts.emplace_back(batch[i], same);
+                ghost_def.push_back(def);
+                continue;
+            }
             for (auto& s : spaces) s->accept(i);
             bucket.push_back(int(pool.size()));
             pool.push_back(std::move(batch[i]));
@@ -363,6 +391,8 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
 
     // A law the closure already holds, with the chain that shows it: each hop an equality, by a kept
     // law or by congruence. `instance` is the kept law it is an instance of, in one hop.
+    // The chain is the path through the joins in the order they were made, not the shortest proof, and a congruence
+    // hop names only the first argument the two terms differ in: its depth is an upper bound.
     struct Derived { Law law; std::vector<Edge> chain; int instance; };
     std::vector<Derived> derived;
     // the hops from a to b through the joins that made them one: a breadth-first search over the
@@ -390,20 +420,37 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
         return hops;
     };
     std::vector<Law> kept;
-    // The merges are laws of every space: their instances are no news either.
-    for (auto& [t, o] : w.ghosts) {
+    // The merges are laws of every space: their instances are no news either, and a merge that is an instance of one
+    // kept before it (0 + f(a) = f(a) after 0 + a = a, or 0 + b = b, the same law with its variable renamed) is not
+    // kept itself. An instance is of no greater size: a renaming is of the same.
+    // Inside the search a merge joins its terms on every space; in the record it holds and is defined where both its
+    // terms are, so a space that can no longer ask it is a change, not silence.
+    std::vector<Mask> seeded_def;
+    for (std::size_t g = 0; g < w.ghosts.size(); ++g) {
+        const auto& [t, o] = w.ghosts[g];
         w.pool.push_back(t);
-        kept.push_back({int(w.pool.size()) - 1, o, false, ~Mask{0}, ~Mask{0}, t.size + w.pool[o].size});
+        const Law G{int(w.pool.size()) - 1, o, false, ~Mask{0}, ~Mask{0}, t.size + w.pool[o].size};
+        bool instance = false;
+        for (std::size_t q = 0; q < kept.size() && !instance; ++q) instance = kept[q].size <= G.size && instance_of(kept[q], G);
+        if (!instance) kept.push_back(G), seeded_def.push_back(g < w.ghost_def.size() ? w.ghost_def[g] : ~Mask{0});
     }
     const std::size_t seeded = kept.size();
+    std::vector<std::pair<Law, int>> instances;   // equalities found as instances of a kept law, with that law
     for (const auto& L : found) {
         int instance = -1;
         for (std::size_t q = 0; q < kept.size(); ++q) {
             const auto& K_ = kept[q];
-            if (K_.size < L.size && (K_.hold & L.hold) == L.hold && K_.le == L.le && instance_of(K_, L)) { instance = int(q); break; }
+            if (K_.size <= L.size && (K_.hold & L.hold) == L.hold && K_.le == L.le && instance_of(K_, L)) { instance = int(q); break; }
         }
         if (instance >= 0) {
-            if (!L.le) derived.push_back({L, {{L.a, L.b, instance}}, instance});
+            // an instance is not kept, but it holds: its two terms are one in every closure it holds on, now and later,
+            // so what follows from it is not kept either (joined by the kept law it instantiates)
+            if (!L.le) {
+                derived.push_back({L, {{L.a, L.b, instance}}, instance});
+                instances.push_back({L, instance});
+                for (auto& [m, cl] : closures)
+                    if ((L.hold & m) == m) cl.join(L.a, L.b, instance);
+            }
             continue;
         }
         auto [it, fresh] = closures.try_emplace(L.hold);
@@ -415,6 +462,8 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
                 const auto& K_ = kept[q];
                 if (!K_.le && K_.a < n && K_.b < n && (K_.hold & L.hold) == L.hold) c.join(K_.a, K_.b, int(q));
             }
+            for (const auto& [I, q] : instances)
+                if (I.a < n && I.b < n && (I.hold & L.hold) == L.hold) c.join(I.a, I.b, q);
         }
         close(c);
         if (c.find(L.a) == c.find(L.b)) {
@@ -542,16 +591,34 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
             first_missing = false;
         }
     std::fprintf(sink, "],\n \"laws\": [");
+    // A merge holds where its terms are defined, which may be fewer spaces than all: byteswap(f(a)) = f(a) where f
+    // is defined on bytes alone, an instance of byteswap(a) = a, a law of bytes found after the merges were seeded.
+    std::vector<bool> shadowed(seeded, false);
+    for (std::size_t i = 0; i < seeded; ++i) {
+        Mask def = 0;
+        for (int k = 0; k < ns; ++k)
+            if (w.spaces[std::size_t(k)]->pool[std::size_t(kept[i].b)].defined()) def |= Mask{1} << k;
+        for (std::size_t q = seeded; q < kept.size() && !shadowed[i]; ++q)
+            shadowed[i] = kept[q].size <= kept[i].size && !kept[q].le && (kept[q].hold & def) == def && instance_of(kept[q], kept[i]);
+    }
     bool printed = false;
     for (std::size_t i = 0; i < kept.size(); ++i) {
         const auto& L = kept[i];
         const bool everywhere = i < seeded;
+        if (everywhere && shadowed[i]) continue;
         if (everywhere && !Sig::interesting(w.pool[L.a]) && !Sig::interesting(w.pool[L.b])) continue;
+        // a found law: the tuples both its sides have a value on, a space a number (a merge holds wherever its terms are)
+        std::string common;
+        if (!everywhere) {
+            for (int k = 0; k < ns; ++k)
+                common += (k ? "," : "") + std::to_string(L.def >> k & 1 ? common_tuples(w.spaces[std::size_t(k)]->pool[std::size_t(L.a)], w.spaces[std::size_t(k)]->pool[std::size_t(L.b)]) : 0);
+            common = ", \"common\": \"" + common + "\"";
+        }
         std::fprintf(sink, "%s\n  {\"lhs\": %s, \"rel\": \"%s\", \"rhs\": %s, \"size\": %d, \"hold\": \"%s\", \"defined\": \"%s\",\n"
-                    "   \"lhs_form\": %s, \"rhs_form\": %s}",
+                    "   \"lhs_form\": %s, \"rhs_form\": %s%s}",
                     printed ? "," : "", json_string(w.pool[L.a].text).c_str(), L.le ? "<=" : "=", json_string(w.pool[L.b].text).c_str(),
-                    L.size, everywhere ? "all" : bits(L.hold).c_str(), everywhere ? "all" : bits(L.def).c_str(),
-                    json_string(w.pool[L.a].sexp).c_str(), json_string(w.pool[L.b].sexp).c_str());
+                    L.size, bits(everywhere ? seeded_def[i] : L.hold).c_str(), bits(everywhere ? seeded_def[i] : L.def).c_str(),
+                    json_string(w.pool[L.a].sexp).c_str(), json_string(w.pool[L.b].sexp).c_str(), common.c_str());
         printed = true;
     }
     std::fprintf(sink, "\n]}\n");
@@ -560,7 +627,7 @@ template<class Sig> int report(World<Sig>& w, int tuples, int max_size, const ch
 
 // One law of two kept terms, `rel` "=" or "<=": on which spaces it holds and on which it is defined, a character a
 // space ('1' or '0') in the world's order.
-struct Verdict { std::string hold, defined; };
+struct Verdict { std::string hold, defined; std::vector<int> common; };
 template<class Sig> Verdict verdict(const World<Sig>& w, int a, const std::string& rel, int b) {
     Verdict v;
     for (auto& s : w.spaces) {
@@ -569,6 +636,7 @@ template<class Sig> Verdict verdict(const World<Sig>& w, int a, const std::strin
         const bool h = d && (rel == "=" ? (a == b || rows_eq(x, y, w.tol)) : rows_le(x, y, w.tol));
         v.hold += h ? '1' : '0';
         v.defined += d ? '1' : '0';
+        v.common.push_back(d ? common_tuples(x, y) : 0);
     }
     return v;
 }
@@ -594,7 +662,9 @@ template<class Sig> int check(World<Sig>& w, const std::function<int(const std::
 
 // A law as `report` recorded it: its sides as text and in prefix form, and on which of the record's spaces it held
 // and was defined ("all", or a character a space).
-struct Recorded { std::string lhs, rel, rhs, lhs_form, rhs_form, hold, defined; int size = 0; };
+// `common`, when recorded: on each space, the tuples both sides had a value on -- a law that now holds there on fewer
+// (its terms made undefined where it failed) is a change, not a pass or a gain.
+struct Recorded { std::string lhs, rel, rhs, lhs_form, rhs_form, hold, defined; int size = 0; std::vector<int> common; };
 struct Missing { std::string space, operation; };
 struct Record { std::vector<std::string> spaces; std::vector<Recorded> laws; std::vector<Missing> missing; };
 
@@ -618,6 +688,10 @@ inline Record read_record(const std::string& path) {
         const json::Value* size = l.get("size");
         r.laws.push_back({str(l, "lhs"), str(l, "rel"), str(l, "rhs"), str(l, "lhs_form"), str(l, "rhs_form"), str(l, "hold"),
                           str(l, "defined"), size && size->is_number() ? int(size->number()) : 0});
+        if (const json::Value* c = l.get("common"); c && c->is_string()) {
+            std::istringstream in(c->string());
+            for (std::string n; std::getline(in, n, ',');) r.laws.back().common.push_back(std::atoi(n.c_str()));
+        }
     }
     if (const json::Value* m = doc->get("missing"); m && m->is_array())
         for (const auto& x : m->array()) r.missing.push_back({str(x, "space"), str(x, "operation")});
@@ -686,7 +760,8 @@ inline json::Value tasks_json(const std::vector<Task>& tasks) {
 }
 
 // Where the recorded laws now hold or are defined otherwise than recorded, on the world's spaces (each one of the
-// record's): a line a change. A law of every space that a space cannot now ask is no change.
+// record's): a line a change. A law recorded as "all" (an older record's merges) that a space cannot now ask is
+// "no longer defined" there: silence is not a pass.
 template<class Sig> std::vector<std::string> changes(World<Sig>& w, const Record& rec, const std::function<int(const std::string&)>& parse) {
     std::vector<std::size_t> column;
     for (const auto& s : w.spaces) {
@@ -701,7 +776,10 @@ template<class Sig> std::vector<std::string> changes(World<Sig>& w, const Record
             const bool all = L.hold == "all";
             bool was_h = all || L.hold[column[k]] == '1', was_d = L.defined == "all" || L.defined[column[k]] == '1';
             const bool now_h = v.hold[k] == '1', now_d = v.defined[k] == '1';
-            if (all && !now_d) was_h = was_d = false;
+            if (now_h && column[k] < L.common.size() && v.common[k] < L.common[column[k]]) {
+                out.push_back(w.spaces[k]->name + ": " + L.lhs + " " + L.rel + " " + L.rhs + " holds on fewer tuples");
+                continue;
+            }
             if (was_h == now_h && was_d == now_d) continue;
             const char* what = was_h && !now_h ? "held, now fails" : now_h && !was_h ? "failed, now holds"
                              : now_d ? "is now defined" : "is no longer defined";
