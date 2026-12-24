@@ -25,6 +25,8 @@
 #include "probes.hpp"
 
 #include <array>
+#include <cstdlib>
+#include <cxxabi.h>
 #include <map>
 #include <string>
 #include <string_view>
@@ -160,10 +162,14 @@ constexpr bool ran(std::string_view cell, std::string_view scalar) {
     return true;
 }
 
-// A space is lifted to a scalar where the matrix ran it there, and not where it costs minutes: the derived spaces'
-// Real50 cells (a shooting of geodesic flows, one to ten minutes a cell) and the erased surfaces' (their exp, log
-// and distance integrate a geodesic flow, 0.24 s a call over Real50, minutes a type). A product is lifted only
-// with its factors, or its components edges would name nodes that are not there.
+// A space is lifted to a scalar where the matrix ran it there, and not where running it costs minutes. The three
+// derived spaces over Real50 are the matrix's heavy set (expected.hpp's CONNECTIVITY_CELLS_HEAVY: a shooting of
+// geodesic flows, one to ten minutes a cell). The two erased surfaces are excluded for the finder: measured
+// 2026-12-16, with TorusChart@Real50 and SphereLevelSet@Real50 as nodes, `rsc_find --all` took 14 min 5 s against 8 s
+// without them -- the lift edges make the finder run every route over Real50, and each call integrates a geodesic
+// flow. The build does instantiate both (their cells are not heavy: the matrix grades them L3 over Real50), so their
+// absence is a cost the graph records, not a fact about the build. A product is lifted only with its factors, or its
+// components edges would name nodes that are not there.
 constexpr bool lifted_alone(std::string_view cell, std::string_view suffix) {
     if (suffix == "Real50")
         return !among(cell, {"S2Derived", "H2Derived", "H2DerivedxS2", "TorusChart", "SphereLevelSet"}) && ran(cell, "Real50");
@@ -204,7 +210,19 @@ struct Facts {
     std::array<bool, unary_count> sat{};
     std::array<bool, 6> member{}, adl{};   // by `provided`
     std::array<bool, 4> group{};           // by `group_ops`
+    std::string spelled;                   // the type as the compiler prints it, the form the build's IR can be compared to
 };
+
+// A type's name as the compiler prints it: `typeid(T)` through the same demangler the IR's symbols go through, so that
+// a node of the graph and a type of the build are one string (`spatium::Sphere<2ul, double>`).
+template<class T>
+std::string spelled() {
+    int status = 0;
+    char* d = abi::__cxa_demangle(typeid(T).name(), nullptr, nullptr, &status);
+    std::string out = status == 0 && d ? d : typeid(T).name();
+    std::free(d);
+    return out;
+}
 
 template<class Self> Facts facts_of() {
     using namespace rsc_probe;
@@ -216,6 +234,7 @@ template<class Self> Facts facts_of() {
     f.member = {MemExp<Self>, MemLog<Self>, MemMetric<Self>, MemProject<Self>, MemNormal<Self>, MemDistance<Self>};
     f.adl = {AdlExp<Self>, AdlLog<Self>, AdlMetric<Self>, AdlProject<Self>, AdlNormal<Self>, AdlDistance<Self>};
     f.group = {GroupCompose<Self>, GroupInverse<Self>, GroupExp<Self>, GroupLog<Self>};
+    f.spelled = spelled<Self>();
     return f;
 }
 

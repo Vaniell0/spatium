@@ -25,17 +25,54 @@
 
 namespace rsc::law_map {
 
+namespace detail {
+
+inline bool demangled_into(const std::string& mangled, std::string& out) {
+    int status = 0;
+    char* d = abi::__cxa_demangle(mangled.c_str(), nullptr, nullptr, &status);
+    if (status != 0 || d == nullptr) return false;
+    out = d;
+    std::free(d);
+    return true;
+}
+
+// A complete function spelling: it ends with `)`, once the cv- and ref-qualifiers are taken off (`... const`,
+// `... noexcept`).
+inline bool complete_function(std::string s) {
+    for (bool cut = true; cut;) {
+        cut = false;
+        for (const char* tail : {" const", " volatile", " &&", " &", " noexcept"}) {
+            const std::string t = tail;
+            if (s.size() > t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0) {
+                s.resize(s.size() - t.size());
+                cut = true;
+            }
+        }
+    }
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    return !s.empty() && s.back() == ')';
+}
+
+}  // namespace detail
+
 // A symbol's name as the compiler prints it; the symbol itself when it is not mangled. Two names of one type are equal
 // only demangled: the mangled spelling of a compound type depends on the substitutions its enclosing symbol has already
 // made (`laws::Impl<connectivity::Prod<S2, H2>>` spells `connectivity` as `S1_`, a `typeid(...).name()` of the same type
 // as `S_`), so a type's own mangled name is not a substring of the symbol's.
+//
+// A constrained function is mangled with its `requires` clause after the parameter list (`Q...E`), and GCC's demangler
+// refuses that whole symbol where LLVM's reads it: measured on tests/test_connectivity.cpp's IR (2026-12-16), 2371 of
+// 16437 names, and the constrained members of a template are the case that matters -- `ProductSpace<...>::log_map` is
+// one. The clause is cut and the rest demangled when what comes back is a complete function spelling; 1171 of the 2371
+// are recovered this way. What is left (an `auto` template parameter, `Tk`, and a template parameter object, `Q_`) is
+// read as the mangled name: the type it names is spelled by other symbols of the same instantiation.
 inline std::string demangled(const std::string& name) {
-    int status = 0;
-    char* d = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status);
-    if (status != 0 || d == nullptr) return name;
-    std::string out(d);
-    std::free(d);
-    return out;
+    std::string out;
+    if (detail::demangled_into(name, out)) return out;
+    if (!name.empty() && name.back() == 'E')
+        for (std::size_t at = name.find('Q'); at != std::string::npos; at = name.find('Q', at + 1))
+            if (detail::demangled_into(name.substr(0, at), out) && detail::complete_function(out)) return out;
+    return name;
 }
 
 struct Function {

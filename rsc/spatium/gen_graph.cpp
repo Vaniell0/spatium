@@ -1,7 +1,11 @@
 // The library as a typed graph: rsc/spatium/graph.json.
 //
-//   gen_graph            write graph.json
-//   gen_graph --check    write nothing; fail if graph.json would change (the ctest rsc_graph_up_to_date)
+//   gen_graph --build [IR]            write graph.json
+//   gen_graph --build [IR] --check    write nothing; fail if graph.json would change (the ctest rsc_graph_up_to_date)
+//
+// IR is the -O0 -g IR of tests/test_connectivity.cpp: the build's list of spaces (30 s to write, 1 s to read).
+// Without a path gen_graph makes it from the build's compile_commands.json with the clang++ named by RSC_IR_CXX
+// (or the one configure found) and removes it; with a path it reads that file.
 //
 // Nodes
 //   concept   every `concept` declared under include/spatium/ (graph_concepts.cpp, parsed from the headers)
@@ -34,12 +38,19 @@
 //                 compose / inverse / lie_exp / lie_log, which are operations of the group node (member, detected).
 //   The matrix has no cell for these edges, so they sit at level 0 until a finder run witnesses them.
 #include "gen_graph.hpp"
+#include "space_map.hpp"
+
+#include <rsc/core/graph.hpp>
+#include <rsc/core/process.hpp>
 
 #include "expected.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -224,9 +235,10 @@ std::vector<Type> types_of() {
     return types;
 }
 
-string node_of(const Type& t) {
+string node_of(const Type& t, const std::string& spelled) {
     Json j;
     j.s("id", t.id).s("kind", t.kind).s("cpp", t.shown);
+    if (!spelled.empty()) j.s("spelled", spelled);   // the compiler's own spelling, which the build's IR can be read against
     if (!t.aliases.empty()) j.raw("aliases", Json::list(t.aliases));
     for (const auto& [k, v] : t.attrs) j.raw(k, v);
     return j.done();
@@ -247,7 +259,155 @@ string operation(const string& op, const string& variant, const std::vector<stri
 
 string fail(const string& why) { throw std::runtime_error(why); }
 
-string render() {
+// ── The build's list (tests/test_connectivity.cpp, its -O0 IR) ──────────────────
+// A space is a type the build instantiates a space-only operation on (space_map.hpp). Every cell and lift node of
+// the table must occur there; a build type whose shape is a node's with the scalar swapped is the same space over
+// another scalar the table does not lift, and is counted; a type with no node's shape cannot be spelled by hand and
+// becomes a `no_cell` node. The source TXT is clang's IR: RSC_IR_CXX names the clang++, or the build's configure
+// found one.
+namespace build_list {
+
+inline bool ident(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+
+std::string squeezed(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (const unsigned char c : s)
+        if (!std::isspace(c)) out.push_back(static_cast<char>(c));
+    return out;
+}
+
+// A scalar spelling after squeezing, with the name a report uses. Longest first so a scalar inside another scalar's
+// spelling (`double` in `Dual<double>`, `float` in `cpp_dec_float`) is part of the longer one.
+const std::vector<std::pair<std::string, std::string>>& scalar_tokens() {
+    static const std::vector<std::pair<std::string, std::string>> tokens = [] {
+        std::vector<std::pair<std::string, std::string>> t{
+            {"Dual<Dual<double>>", "spatium::algebra::Dual<spatium::algebra::Dual<double>>"},
+            {"Dual<double>", "spatium::algebra::Dual<double>"},
+            {"Real50", "boost::multiprecision::number<boost::multiprecision::backends::cpp_dec_float<50u,int,void>,"
+                       "(boost::multiprecision::expression_template_option)1>"},
+            {"long double", "longdouble"},
+            {"double", "double"},
+            {"float", "float"},
+        };
+        std::ranges::sort(t, {}, [](const auto& x) { return x.second.size(); });
+        std::ranges::reverse(t);
+        return t;
+    }();
+    return tokens;
+}
+
+// The type with every scalar occurrence marked: `Sphere<2ul, double>` and `Sphere<2ul, float>` are one shape.
+std::string shape_of(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size();) {
+        bool hit = false;
+        for (const auto& [label, tok] : scalar_tokens()) {
+            if (s.compare(i, tok.size(), tok) != 0) continue;
+            const std::size_t end = i + tok.size();
+            if ((i > 0 && ident(s[i - 1])) || (end < s.size() && ident(s[end]))) continue;
+            out += '\x01';
+            i = end;
+            hit = true;
+            break;
+        }
+        if (!hit) out += s[i++];
+    }
+    return out;
+}
+
+std::string scalar_of(const std::string& s) {
+    for (std::size_t i = 0; i < s.size(); ++i)
+        for (const auto& [label, tok] : scalar_tokens()) {
+            if (s.compare(i, tok.size(), tok) != 0) continue;
+            const std::size_t end = i + tok.size();
+            if ((i > 0 && ident(s[i - 1])) || (end < s.size() && ident(s[end]))) continue;
+            return label;
+        }
+    return {};
+}
+
+struct Loaded {
+    std::set<std::string> spaces;   // squeezed type spellings
+    std::size_t functions = 0;
+    std::size_t refused = 0;
+};
+
+Loaded read_ir(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) fail("the build's IR cannot be read: " + path);
+    const auto graph = rsc::law_map::CallGraph::read(in);
+    std::set<std::string> symbols;
+    for (const auto& [name, fn] : graph.fns) symbols.insert(name);
+    Loaded out;
+    out.functions = symbols.size();
+    for (const auto& s : symbols)
+        if (s.rfind("_Z", 0) == 0 && rsc::law_map::demangled(s) == s) ++out.refused;
+    for (const auto& [type, space] : rsc::space_map::spaces_of(symbols))
+        if (space.is_space()) out.spaces.insert(squeezed(type));
+    return out;
+}
+
+std::string quote(const std::filesystem::path& p) { return "'" + p.string() + "'"; }
+
+// The compile command of tests/test_connectivity.cpp in this build, rewritten for clang's -O0 IR, as rsc_judge does.
+std::string ir_command(const std::filesystem::path& build, const std::filesystem::path& out, const std::string& clang) {
+    const std::filesystem::path db_path = build / "compile_commands.json";
+    std::ifstream in(db_path);
+    if (!in) fail("no compile_commands.json at " + db_path.string() + " (configure the build with CMAKE_EXPORT_COMPILE_COMMANDS=ON)");
+    std::stringstream text;
+    text << in.rdbuf();
+    auto db = rsc::json::parse(text.str());
+    if (!db) fail(db_path.string() + ": " + db.error());
+    if (!db->is_array()) fail(db_path.string() + ": not an array");
+    for (const auto& e : db->array()) {
+        const auto* file = e.get("file");
+        const auto* dir = e.get("directory");
+        const auto* command = e.get("command");
+        if (!file || !dir || !command) continue;
+        if (!file->string().ends_with("tests/test_connectivity.cpp")) continue;
+        std::istringstream words(command->string());
+        std::string cmd, w;
+        words >> w;   // the build's compiler, replaced by clang
+        for (bool skip = false; words >> w;) {
+            if (skip) { skip = false; continue; }
+            if (w == "-o") { skip = true; continue; }
+            if (w == "-c" || w == "-fmodules-ts" || w.starts_with("-fmodule-mapper") || w.starts_with("-fdeps-") ||
+                (w.starts_with("-O") && w.size() <= 3) || w == "-g")
+                continue;
+            cmd += (cmd.empty() ? "" : " ") + w;
+        }
+        return "cd " + quote(dir->string()) + " && " + clang + " " + cmd + " -w -O0 -g -S -emit-llvm -o " + quote(out);
+    }
+    fail(db_path.string() + ": no compile command for tests/test_connectivity.cpp");
+}
+
+// The IR of tests/test_connectivity.cpp made in the build directory, removed by the caller: 30 s to write, 1 s to
+// read (2026-12-16). The graph is the build's, so its check needs it; the build's own compiler writes no LLVM IR.
+std::filesystem::path make_ir() {
+    const char* env = std::getenv("RSC_IR_CXX");
+    std::string clang;
+    if (env && *env) clang = env;
+#ifdef RSC_IR_CXX_DEFAULT
+    else clang = RSC_IR_CXX_DEFAULT;
+#endif
+    if (clang.empty()) fail("the build's IR needs clang: set RSC_IR_CXX to a clang++ (the build's compiler writes no LLVM IR)");
+    const std::filesystem::path exe = std::filesystem::canonical("/proc/self/exe");
+    const std::filesystem::path build_dir = exe.parent_path().parent_path();
+    const std::filesystem::path out = build_dir / "rsc" / "test_connectivity.ll";
+    std::filesystem::create_directories(out.parent_path());
+    const auto r = rsc::process::run(ir_command(build_dir, out, clang), build_dir.string(), 900);
+    if (r.code) {
+        std::filesystem::remove(out);
+        fail("the build's IR did not compile (clang " + clang + ", exit " + std::to_string(r.code) + "): " + r.text);
+    }
+    return out;
+}
+
+}  // namespace build_list
+
+string render(const std::string& build_ir) {
     // the matrix this graph reads is the one the tables name, and ran where `ran` says
     std::set<string> spaces, named;
     for (const auto& c : cells) {
@@ -268,6 +428,66 @@ string render() {
     for (std::size_t i = 0; i < unary_count; ++i) unary[unary_ids[i]] = i;
     const auto types = types_of();
 
+    // The graph is the build's: every cell and lift node must occur in tests/test_connectivity.cpp's IR; a space
+    // over another scalar is counted; a type with no node's shape is a no_cell node named by the build alone.
+    std::string build_summary;
+    std::vector<string> extra_nodes;
+    if (!build_ir.empty()) {
+        const auto loaded = build_list::read_ir(build_ir);
+        std::map<string, string> spelled_of_node;   // cell/lift node id -> squeezed spelling
+        std::map<string, string> cell_of_shape;     // shape -> the cell node's id
+        std::set<string> node_spelled;              // every type node's squeezed spelling
+        for (const auto& t : types) {
+            const auto it = facts.find(t.id);
+            if (it == facts.end() || it->second.spelled.empty()) continue;
+            const string sp = build_list::squeezed(it->second.spelled);
+            node_spelled.insert(sp);
+            if (t.kind == "type" && !t.cell.empty()) {
+                spelled_of_node[t.id] = sp;
+                if (t.lift_of.empty()) cell_of_shape[build_list::shape_of(sp)] = t.id;
+            }
+        }
+        std::vector<string> missing;
+        for (const auto& [id, sp] : spelled_of_node)
+            if (!loaded.spaces.count(sp)) missing.push_back(id);
+        if (!missing.empty()) {
+            string list;
+            for (const auto& id : missing) list += (list.empty() ? "" : ", ") + id;
+            fail("the build's IR does not instantiate " + std::to_string(missing.size()) + " cell/lift node(s) the graph names: " + list);
+        }
+        std::map<string, std::size_t> unlifted;
+        std::vector<string> withheld;
+        for (const string& sp : loaded.spaces) {
+            if (node_spelled.count(sp)) continue;
+            const auto cell = cell_of_shape.find(build_list::shape_of(sp));
+            if (cell == cell_of_shape.end()) {
+                Type t{sp, sp, "", "type"};
+                t.attrs.emplace_back("no_cell", "true");
+                extra_nodes.push_back(node_of(t, sp));
+                continue;
+            }
+            const string scalar = build_list::scalar_of(sp);
+            if (scalar == "Real50" || scalar == "Dual<double>")
+                withheld.push_back(cell->second + "@" + (scalar == "Real50" ? "Real50" : "Dual"));
+            else
+                ++unlifted[scalar.empty() ? "?" : scalar];
+        }
+        std::size_t unlifted_n = 0;
+        string unlifted_list;
+        for (const auto& [scalar, n] : unlifted) {
+            unlifted_n += n;
+            unlifted_list += (unlifted_list.empty() ? "" : ", ") + scalar + " " + std::to_string(n);
+        }
+        string withheld_list;
+        for (const auto& id : withheld) withheld_list += (withheld_list.empty() ? "" : ", ") + id;
+        build_summary = "gen_graph: " + std::to_string(loaded.spaces.size()) + " spaces in the build: " +
+                        std::to_string(spelled_of_node.size()) + " cell/lift nodes";
+        if (unlifted_n) build_summary += ", unlifted scalars " + std::to_string(unlifted_n) + " (" + unlifted_list + ")";
+        if (!withheld.empty()) build_summary += ", withheld lifts " + std::to_string(withheld.size()) + " (" + withheld_list + ")";
+        if (!extra_nodes.empty()) build_summary += ", no_cell " + std::to_string(extra_nodes.size());
+        build_summary += "; " + std::to_string(loaded.refused) + " of " + std::to_string(loaded.functions) + " functions not demangled";
+    }
+
     std::vector<string> nodes, edges;
     for (const auto& c : concept_rows) {
         Json j;
@@ -281,7 +501,12 @@ string render() {
         }
         nodes.push_back(j.done());
     }
-    for (const auto& t : types) nodes.push_back(node_of(t));
+    for (const auto& t : types) {
+        const auto it = facts.find(t.id);
+        nodes.push_back(node_of(t, it == facts.end() ? std::string{} : it->second.spelled));
+    }
+    nodes.insert(nodes.end(), extra_nodes.begin(), extra_nodes.end());
+    if (!build_summary.empty()) std::fprintf(stderr, "%s\n", build_summary.c_str());
     for (const auto& r : refine_rows) edges.push_back(Json().s("kind", "refines").s("from", r.from).s("to", r.to).done());
 
     std::map<string, std::map<string, std::vector<int>>> ops_of;   // type id -> quantity -> the levels of its edges
@@ -384,8 +609,35 @@ string render() {
 }  // namespace
 
 int main(int argc, char** argv) try {
-    const bool check = argc > 1 && !std::strcmp(argv[1], "--check");
-    const string text = render();
+    bool check = false, build_given = false;
+    std::string ir;
+    for (int i = 1; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--check")) check = true;
+        else if (!std::strcmp(argv[i], "--build")) {
+            build_given = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') ir = argv[++i];
+        } else {
+            std::fprintf(stderr, "usage: gen_graph --build [IR] [--check]\n");
+            return 2;
+        }
+    }
+    if (!build_given) {
+        std::fprintf(stderr, "usage: gen_graph --build [IR] [--check]   (the graph is the build's: IR defaults to the\n"
+                             "       -O0 IR of tests/test_connectivity.cpp made with RSC_IR_CXX)\n");
+        return 2;
+    }
+    std::string temporary;
+    if (ir.empty()) temporary = build_list::make_ir().string();
+    struct Remove {
+        std::string path;
+        ~Remove() {
+            if (!path.empty()) {
+                std::error_code ec;
+                std::filesystem::remove(path, ec);
+            }
+        }
+    } remove{temporary};
+    const string text = render(ir.empty() ? temporary : ir);
     std::ifstream in(RSC_GRAPH_JSON);
     std::stringstream was;
     was << in.rdbuf();

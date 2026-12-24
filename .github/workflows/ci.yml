@@ -242,7 +242,10 @@ jobs:
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo apt-get install -y --no-install-recommends \
-            gcc-15 g++-15 cmake ninja-build catch2 libeigen3-dev libboost-dev ccache
+            gcc-15 g++-15 cmake ninja-build catch2 libeigen3-dev libboost-dev ccache clang-19
+          # clang-19 writes the -O0 IR the typed graph is checked against (RSC_IR_CXX below): the runner's
+          # own clang 18 reads no std::expected from libstdc++ 15, whose <expected> asks for C++20 concepts as
+          # clang 19 reports them, so rsc_graph_up_to_date failed here and nowhere else.
           # catch2 is not optional when SPATIUM_BUILD_TESTS is on:
           # CMakeLists.txt's find_package(Catch2 3) is REQUIRED with no
           # FetchContent fallback. (A comment here used to claim there was
@@ -259,6 +262,7 @@ jobs:
         env:
           CC: gcc-15
           CXX: g++-15
+          RSC_IR_CXX: /usr/bin/clang++-19
         run: |
           cmake -B build -G Ninja \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \

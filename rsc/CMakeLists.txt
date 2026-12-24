@@ -7,6 +7,12 @@ target_compile_features(rsc_route PRIVATE cxx_std_23)
 target_compile_definitions(rsc_route PRIVATE
     RSC_GRAPH_JSON="${PROJECT_SOURCE_DIR}/rsc/spatium/graph.json")
 
+# rsc_spaces: the spaces a build instantiates, read off its -O0 IR (spatium/space_map.hpp), against the hand table of
+# gen_graph.hpp. Not part of ALL: build it by name (`ninja -C build rsc_spaces`); rsc/core only, no library linked.
+add_executable(rsc_spaces EXCLUDE_FROM_ALL spatium/rsc_spaces.cpp)
+target_include_directories(rsc_spaces PRIVATE ${PROJECT_SOURCE_DIR})
+target_compile_features(rsc_spaces PRIVATE cxx_std_23)
+
 # categorical_laws: the laws of the distributions sized at run time (spaces/categorical.hpp), found and checked by
 # rsc/core/law_engine.hpp in double, float and Interval; `categorical_laws 7 > rsc/spatium/categorical-laws.json`
 # records them again after a change that is meant to move them.
@@ -61,7 +67,7 @@ if(SPATIUM_BOOST)
         list(APPEND _graph_targets gen_graph_facts_${_kind})
     endforeach()
     foreach(_t gen_graph ${_graph_targets})
-        target_include_directories(${_t} PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/tests/connectivity
+        target_include_directories(${_t} PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tests/connectivity
                                    ${CMAKE_CURRENT_BINARY_DIR}/graph)
         target_link_libraries(${_t} PRIVATE Boost::headers)
         target_compile_definitions(${_t} PRIVATE SPATIUM_HAS_BOOST_MULTIPRECISION=1
@@ -71,6 +77,20 @@ if(SPATIUM_BOOST)
             target_compile_options(${_t} PRIVATE -O0 -w)
         endif()
     endforeach()
+    # the build list of gen_graph is clang's -O0 IR (`RSC_IR_CXX`, or the clang++ configure finds); another compiler
+    # writes no LLVM IR. Without one the check still asks for `--build`, and says what is missing.
+    # RSC_IR_CXX is a path to the compiler, not a directory: HINTS takes its directory, NAMES its name
+    set(_ir_dir "")
+    set(_ir_name "")
+    if(DEFINED ENV{RSC_IR_CXX} AND NOT "$ENV{RSC_IR_CXX}" STREQUAL "")
+        get_filename_component(_ir_dir "$ENV{RSC_IR_CXX}" DIRECTORY)
+        get_filename_component(_ir_name "$ENV{RSC_IR_CXX}" NAME)
+    endif()
+    find_program(SPATIUM_CLANG_CXX NAMES ${_ir_name} clang++ clang++-21 clang++-20 clang++-19 clang++-18 clang++-17
+                 HINTS ${_ir_dir})
+    if(SPATIUM_CLANG_CXX)
+        target_compile_definitions(gen_graph PRIVATE RSC_IR_CXX_DEFAULT="${SPATIUM_CLANG_CXX}")
+    endif()
 
     # rsc_find: the routes of the graph run against their references (find.hpp). rsc_find_emit writes the routes into
     # eight translation units of the build whenever graph.json changes; a route that does not compile fails this build.
@@ -106,7 +126,7 @@ if(SPATIUM_BOOST)
     if(SPATIUM_BUILD_TESTS)
         add_test(NAME rsc_find_up_to_date COMMAND rsc_find --all --check)
         set_tests_properties(rsc_find_up_to_date PROPERTIES LABELS rsc)
-        add_test(NAME rsc_graph_up_to_date COMMAND gen_graph --check)
+        add_test(NAME rsc_graph_up_to_date COMMAND gen_graph --build --check)
         set_tests_properties(rsc_graph_up_to_date PROPERTIES LABELS rsc)
     endif()
 endif()

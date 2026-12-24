@@ -1108,7 +1108,7 @@ int laws_delta(const char* record, const char* root, const char* rev, bool verif
 
 // rsc_laws discover ROOT [max size]   enumerate (7 by default), write laws.json, tasks.json, laws-report.md under ROOT
 // rsc_laws write ROOT [--check]       the last two again from laws.json (a triage changed); --check fails where any differs
-// rsc_laws changed ROOT REV           the spaces a change since REV reaches, a line each
+// rsc_laws changed ROOT REV [--ir FILE]   the spaces a change since REV reaches, a line each; with --ir, by functions
 // rsc_laws delta laws.json ROOT REV [--verify] [--ir FILE]
 //                                the changes since REV asked of the reached spaces only, as JSON; --verify asks every space
 //                                too and fails where the two differ; --ir is this program's -O0 -g IR, with which the reach is by
@@ -1137,7 +1137,20 @@ int main(int argc, char** argv) {
                                      std::find(argv + 5, argv + argc, std::string("--verify")) != argv + argc,
                                      [&] { auto it = std::find(argv + 5, argv + argc, std::string("--ir")); return it != argv + argc && ++it != argv + argc ? *it : nullptr; }());
         if (argc > 3 && std::string(argv[1]) == "changed") {
-            for (const auto& s : laws::changed_spaces(argv[2], argv[3])) std::printf("%s\n", s.c_str());
+            auto it = std::find(argv + 4, argv + argc, std::string("--ir"));
+            std::vector<std::string> spaces;
+            bool by_functions = false;
+            if (it != argv + argc && ++it != argv + argc) {
+                bool fb = false;
+                const std::set<std::string> f = laws::functions_reach(*it, argv[2], argv[3], fb);
+                if (fb) std::fprintf(stderr, "changed: the change is outside the functions' lines, by the include closure\n");
+                else {
+                    by_functions = true;
+                    spaces.assign(f.begin(), f.end());
+                }
+            }
+            if (!by_functions) spaces = laws::changed_spaces(argv[2], argv[3]);
+            for (const auto& s : spaces) std::printf("%s\n", s.c_str());
             return 0;
         }
     } catch (const std::exception& e) {
