@@ -10,9 +10,10 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
 
-# Only run the latest push for each branch.
+# Only run the latest push for each branch. A scheduled or manual run has a group of its own: it builds the test map
+# every pull request reads, and a push to main in those hours must not end it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Every job has a timeout: a mirror that stops answering during `apt-get update` held a job for the six
@@ -22,12 +23,17 @@ jobs:
   # What a change needs (scripts/ci_changes.cpp): documentation alone skips every build, and
   # the connectivity matrix runs only for what its cells read (core/, algebra/, spaces/), and the RSC
   # checks (rsc/core free of the library, the typed graph up to date) run for rsc/ and for any header.
+  # On main the diff is taken from the last commit whose run succeeded, not from the push before: a run ended by the next
+  # push checked nothing, and its change is asked about again.
   # A scheduled or manual run, or a diff that cannot be computed, runs everything; on a pull request the
   # builds that catch one class each (modules, WebAssembly, the two consumers) run only for what they read.
   changes:
     name: what the change needs
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       code: ${{ steps.f.outputs.code }}
       matrix: ${{ steps.f.outputs.matrix }}
@@ -38,6 +44,8 @@ jobs:
         with:
           fetch-depth: 0
       - id: f
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           g++ -std=c++23 -O1 scripts/ci_changes.cpp -o ci_changes
           ./ci_changes --selftest
@@ -45,10 +53,11 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="${{ github.event.pull_request.base.sha }}"
           elif [ "${{ github.event_name }}" = "push" ]; then
-            base="${{ github.event.before }}"
+            base="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success \
+                      --limit 1 --json headSha --jq '.[0].headSha // empty' || true)"
           fi
-          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] \
-             && git cat-file -e "$base^{commit}" 2>/dev/null; then
+          echo "compared with: ${base:-nothing, everything runs}"
+          if [ -n "$base" ] && git merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
             git diff --name-only "$base" HEAD | ./ci_changes | tee -a "$GITHUB_OUTPUT"
           else
             ./ci_changes --all | tee -a "$GITHUB_OUTPUT"
@@ -187,11 +196,15 @@ jobs:
             exit 1
           fi
 
-  # RSC on every pull request: the change through the judge's loop (rsc_tests pr) -- its size and whether it changes
+  # RSC on every pull request, the pull request's build and test: only the units holding the cases the test map selects,
+  # and the units whose own source changed, are built and run; every other changed source is compiled; the full builds
+  # run on main and nightly.
+  # The change goes through the judge's loop (rsc_tests pr) -- its size and whether it changes
   # the oracle (rsc/), the tests no weaker by name and count, the cases the test map selects for its lines, the base's
   # recorded laws on the spaces it reaches (every space when the oracle changed; a check that did not answer fails),
   # and the mutants of its changed lines with their survivors. The map (each case's executed lines) is built nightly
-  # by rsc-map and restored from the cache; pr.json and the survivors are kept as an artifact.
+  # by rsc-map and restored from the cache, with the commit it is numbered by; what each step saw and the surviving mutants
+  # are on the run's summary page, and kept as an artifact.
   rsc-pr:
     name: RSC on the change
     runs-on: ubuntu-24.04
@@ -217,17 +230,33 @@ jobs:
             cmake -B build-rsc -G Ninja -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_BUILD_TYPE=Release \
               -DSPATIUM_BUILD_VIEWER=OFF -DSPATIUM_BUILD_BENCHMARKS=OFF -DSPATIUM_BUILD_TESTS=ON \
               -DSPATIUM_EIGEN=ON -DSPATIUM_BOOST=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON &&
-            cmake --build build-rsc -j --target spatium_tests rsc_laws rsc_tests'
+            cmake --build build-rsc -j --target rsc_laws rsc_tests spatium_core'
       - name: The change through the loop
+        shell: bash   # with pipefail: the loop's verdict is the step's
         run: |
           test -s rsc-map/map.tsv || { echo "::error::no test map in the cache: run rsc-map (workflow_dispatch)"; exit 1; }
-          nix develop --command bash -c \
-            'build-rsc/rsc/rsc_tests pr . rsc-map/map.tsv build-rsc ${{ github.event.pull_request.base.sha }} rsc-out 4'
+          mkdir -p rsc-out
+          nix develop --command build-rsc/rsc/rsc_tests pr . rsc-map/map.tsv build-rsc \
+            ${{ github.event.pull_request.base.sha }} rsc-out 4 | tee rsc-out/pr.txt
+      - name: What moved
+        if: always()
+        run: |
+          test -s rsc-out/pr.txt || exit 0
+          { echo '### The change through the loop'; echo '```'; cut -c1-1000 rsc-out/pr.txt; echo '```'
+            if [ -s rsc-out/mutants/mutants.tsv ]; then
+              echo '### Mutants no test noticed'; echo '```'
+              awk -F'\t' '$7 == "survived" || $7 == "reached by nobody" { print $2 ":" $3 "  " $5 " -> " $6 "  " $7 }' \
+                rsc-out/mutants/mutants.tsv | head -100
+              echo '```'
+            fi; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: rsc-pr
-          path: rsc-out/pr.json
+          path: |
+            rsc-out/pr.json
+            rsc-out/pr.txt
+            rsc-out/mutants/*.tsv
           if-no-files-found: ignore
 
   # The map rsc-pr reads: every test case run alone on a --coverage build, the lines it executed. Nightly and by hand.
@@ -249,7 +278,7 @@ jobs:
             cmake -B build-map -G Ninja -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_BUILD_TYPE=Debug \
               -DSPATIUM_BUILD_VIEWER=OFF -DSPATIUM_BUILD_BENCHMARKS=OFF -DSPATIUM_BUILD_TESTS=ON \
               -DSPATIUM_EIGEN=ON -DSPATIUM_BOOST=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON &&
-            cmake --build build-map -j --target rsc_tests &&
+            cmake --build build-map -j --target rsc_tests spatium_core &&
             build-map/rsc/rsc_tests map build-map rsc-map . . 4'
       - uses: actions/cache/save@v4
         with:
@@ -302,7 +331,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v4
 
@@ -327,38 +356,19 @@ jobs:
 
       - uses: ./.github/actions/ccache
 
-      - name: Configure
+      - name: "Configure, build and test (scripts/ci/job.sh, the same on a laptop with FULL=1 scripts/ci/local.sh)"
         env:
           CC: gcc-15
           CXX: g++-15
           RSC_IR_CXX: /usr/bin/clang++-19
-        run: |
-          cmake -B build -G Ninja \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-          -DCMAKE_BUILD_TYPE=Release \
-            -DSPATIUM_BUILD_VIEWER=OFF \
-            -DSPATIUM_BUILD_BENCHMARKS=OFF \
-            -DSPATIUM_BUILD_EXAMPLES=ON \
-            -DSPATIUM_EIGEN=ON \
-            -DSPATIUM_BOOST=ON
-
-      - name: Build
-        run: cmake --build build -j
-
-      - name: What the compiler cache gave
-        if: always()
-        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure -j
+        run: scripts/ci/job.sh bare-build build
 
   debug-build:
     name: Debug build (asserts actually run)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     # Every other job here builds Release, so NDEBUG removes assert() and
     # a whole class of defect passes CI green: misusing a dependency in a
     # way that dependency catches with an assertion. That is not
@@ -386,37 +396,18 @@ jobs:
 
       - uses: ./.github/actions/ccache
 
-      - name: Configure
+      - name: "Configure, build and test (scripts/ci/job.sh, the same on a laptop with FULL=1 scripts/ci/local.sh)"
         env:
           CC: gcc-15
           CXX: g++-15
-        run: |
-          cmake -B build-debug -G Ninja \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-          -DCMAKE_BUILD_TYPE=Debug \
-            -DSPATIUM_BUILD_VIEWER=OFF \
-            -DSPATIUM_BUILD_BENCHMARKS=OFF \
-            -DSPATIUM_BUILD_EXAMPLES=OFF \
-            -DSPATIUM_EIGEN=ON \
-            -DSPATIUM_BOOST=OFF
-
-      - name: Build
-        run: cmake --build build-debug -j
-
-      - name: What the compiler cache gave
-        if: always()
-        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
-
-      - name: Test
-        run: ctest --test-dir build-debug --output-on-failure -j
+        run: scripts/ci/job.sh debug-build build-debug
 
   bare-build-no-boost:
     name: cmake build with no optional deps at all (gcc15)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v4
 
@@ -437,29 +428,11 @@ jobs:
 
       - uses: ./.github/actions/ccache
 
-      - name: Configure
+      - name: "Configure, build and test (scripts/ci/job.sh, the same on a laptop with FULL=1 scripts/ci/local.sh)"
         env:
           CC: gcc-15
           CXX: g++-15
-        run: |
-          cmake -B build -G Ninja \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-          -DCMAKE_BUILD_TYPE=Release \
-            -DSPATIUM_BUILD_VIEWER=OFF \
-            -DSPATIUM_BUILD_BENCHMARKS=OFF \
-            -DSPATIUM_BUILD_EXAMPLES=ON \
-            -DSPATIUM_BUILD_TESTS=ON
-
-      - name: Build
-        run: cmake --build build -j
-
-      - name: What the compiler cache gave
-        if: always()
-        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure -j
+        run: scripts/ci/job.sh bare-build-no-boost build
 
       - name: Umbrella headers compile with nothing but -Iinclude
         run: |
@@ -583,7 +556,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     # This was expected to be red on introduction -- nothing in the tree had
     # ever been compiled by anything but GCC, and std::print appears in 25
     # example and test files. It passed on the first run that got as far as
@@ -615,26 +588,8 @@ jobs:
 
       - uses: ./.github/actions/ccache
 
-      - name: Configure
+      - name: "Configure, build and test (scripts/ci/job.sh, the same on a laptop with FULL=1 scripts/ci/local.sh)"
         env:
           CC: clang-19
           CXX: clang++-19
-        run: |
-          cmake -B build-clang -G Ninja \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-          -DCMAKE_BUILD_TYPE=Release \
-            -DSPATIUM_BUILD_VIEWER=OFF \
-            -DSPATIUM_BUILD_BENCHMARKS=OFF \
-            -DSPATIUM_BUILD_EXAMPLES=ON \
-            -DSPATIUM_BUILD_TESTS=ON
-
-      - name: Build
-        run: cmake --build build-clang -j
-
-      - name: What the compiler cache gave
-        if: always()
-        run: ccache -s | grep -E 'Hits|Misses|Cache size' || true
-
-      - name: Test
-        run: ctest --test-dir build-clang --output-on-failure -j
+        run: scripts/ci/job.sh clang build-clang

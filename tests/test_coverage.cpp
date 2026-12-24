@@ -114,6 +114,22 @@ TEST_CASE("coverage: a change's lines against the lines a check ran", "[rsc][cov
     CHECK(cov::reach({{"README", {1}}}, measured).verdict() == cov::Checked::Nothing);
 }
 
+TEST_CASE("coverage: a line of the new side is read by the numbers of the old one", "[rsc][coverage]") {
+    // three lines added after 3; 10-11 rewritten as one; 20-21 removed
+    const auto h = cov::hunks("+++ b/a.hpp\n@@ -3,0 +4,3 @@\n+a\n+b\n+c\n@@ -10,2 +13 @@\n-d\n-e\n+f\n@@ -20,2 +21,0 @@\n-g\n-h\n").at("a.hpp");
+    CHECK(cov::before(h, 2) == std::set<int>{2});
+    CHECK(cov::before(h, 5) == std::set<int>{3, 4});      // added: the lines it came between
+    CHECK(cov::before(h, 7) == std::set<int>{4});         // untouched, moved by three
+    CHECK(cov::before(h, 13) == std::set<int>{10, 11});   // rewritten: all it replaced
+    CHECK(cov::before(h, 14) == std::set<int>{12});
+    CHECK(cov::before(h, 21) == std::set<int>{19, 20, 21});   // beside a removal: itself and what was removed
+    CHECK(cov::before(h, 22) == std::set<int>{20, 21, 22});
+    CHECK(cov::before(h, 23) == std::set<int>{23});
+    // a line added at the top of a file
+    CHECK(cov::before(cov::hunks("+++ b/a.hpp\n@@ -0,0 +1 @@\n+a\n").at("a.hpp"), 1) == std::set<int>{1});
+    CHECK(cov::hunks("--- a/a.hpp\n+++ /dev/null\n@@ -1,3 +0,0 @@\n").empty());
+}
+
 TEST_CASE("coverage: a change selects the test cases that execute its lines", "[rsc][coverage]") {
     std::istringstream rows(
         "test_a\tsum of two\t/src/include/lib/add.hpp\t10\n"
@@ -129,18 +145,23 @@ TEST_CASE("coverage: a change selects the test cases that execute its lines", "[
         return n;
     };
     // a line two cases execute selects both, git's path from the root matched to the map's absolute one
-    const auto s = map.select({{"include/lib/add.hpp", {11}}});
+    const auto s = map.select({{"include/lib/add.hpp", {11}}}, {});
     CHECK(names(s) == std::set<std::string>{"test_a/sum of two", "test_b/product"});
     CHECK(s.executed == 1);
     // the case it must fail: a changed line no case executes selects nothing and is named, not taken as checked
-    const auto none = map.select({{"include/lib/add.hpp", {12}}});
+    const auto none = map.select({{"include/lib/add.hpp", {12}}}, {});
     CHECK(none.cases.empty());
     REQUIRE(none.to_nobody.size() == 1);
     CHECK(none.to_nobody[0] == std::pair<std::string, int>{"include/lib/add.hpp", 12});
+    // the map is numbered by the tree it was built on: with five lines added above, line 16 is the map's 11, and the
+    // case it must fail is reading it as 16, which no case executes
+    const auto since = cov::hunks("+++ b/include/lib/add.hpp\n@@ -2,0 +3,5 @@\n");
+    CHECK(names(map.select({{"include/lib/add.hpp", {16}}}, since)) == std::set<std::string>{"test_a/sum of two", "test_b/product"});
+    CHECK(map.select({{"include/lib/add.hpp", {16}}}, {}).cases.empty());
     // a file the map does not know (a README, a file no test compiles) is neither selected nor counted
-    CHECK(map.select({{"README", {1}}}).changed == 0);
+    CHECK(map.select({{"README", {1}}}, {}).changed == 0);
     // with the file's executable lines known, a comment line is not a line left to nobody
     std::map<std::string, cov::Lines> exec{{"/src/include/lib/add.hpp", {{10, 11}, {10, 11, 13}}}};
-    CHECK(map.select({{"include/lib/add.hpp", {12}}}, exec).to_nobody.empty());
-    CHECK(map.select({{"include/lib/add.hpp", {13}}}, exec).to_nobody.size() == 1);
+    CHECK(map.select({{"include/lib/add.hpp", {12}}}, {}, exec).to_nobody.empty());
+    CHECK(map.select({{"include/lib/add.hpp", {13}}}, {}, exec).to_nobody.size() == 1);
 }

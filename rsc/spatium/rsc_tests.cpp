@@ -6,7 +6,8 @@
 //   rsc_tests map BUILD OUT_DIR PREFIX [UNIT_REGEX] [JOBS]  the map the others read (see `build_map` below)
 //
 // MAP.tsv: unit<TAB>case<TAB>file<TAB>line, every library line a case executed, each case run alone on a --coverage
-// build. CASES.tsv: unit<TAB>case<TAB>exit<TAB>milliseconds<TAB>..., the time each case took.
+// build. A file `rev` beside it names the commit it was built on, and its lines are read by that commit's numbers whatever
+// was added since; without one it is read as the base's. CASES.tsv: unit<TAB>case<TAB>exit<TAB>milliseconds<TAB>..., the time each case took.
 //
 // select: the cases the change needs, one "unit<TAB>case" a line; on stderr the changed lines the map knows, how many a
 // case executes, the cases and their time against the suite's, and every changed line no case executes -- what the
@@ -72,15 +73,34 @@ std::string filter_of(const std::string& name) {
     return f;
 }
 
-int select(int argc, char** argv) {
-    std::ifstream map_in(argv[2]);
-    if (!map_in) {
-        std::fprintf(stderr, "rsc_tests: cannot read %s\n", argv[2]);
-        return 2;
+// The map, and the hunks from the tree its lines are numbered by to the one at ROOT. That tree is the commit in `rev`
+// beside the map; a map that does not name one is read as built on the base of `diff`.
+struct Mapped {
+    cov::TestMap map;
+    std::string rev;
+    std::map<std::string, std::vector<cov::Hunk>> since;
+};
+
+Mapped mapped(const fs::path& root, const std::string& path, const std::string& diff) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("cannot read the map " + path);
+    Mapped m{cov::TestMap::read(in), {}, {}};
+    std::ifstream(fs::path(path).parent_path() / "rev") >> m.rev;
+    if (m.rev.empty()) {
+        m.since = cov::hunks(diff);
+        return m;
     }
-    const auto map = cov::TestMap::read(map_in);
+    const auto r = rsc::process::run("git diff -U0 --no-renames " + ::quoted(m.rev), root.string());
+    if (r.code) throw std::runtime_error("the map's commit " + m.rev + " is not here: " + r.text.substr(0, 200));
+    m.since = cov::hunks(r.text);
+    return m;
+}
+
+int select(int argc, char** argv) {
     const std::string diff{std::istreambuf_iterator<char>(std::cin), {}};
-    const auto s = map.select(cov::changed_lines(diff));
+    const auto m = mapped(".", argv[2], diff);
+    const auto& map = m.map;
+    const auto s = map.select(cov::changed_lines(diff), m.since);
     std::map<std::pair<std::string, std::string>, double> ms;
     double all = 0;
     if (argc > 3) {
@@ -108,38 +128,50 @@ int select(int argc, char** argv) {
     return 0;
 }
 
-// The command a test unit is compiled with, as the build compiles it, without its output, its coverage, its modules and
-// its dependency files; the unit's source path last.
-std::map<std::string, std::string> unit_commands(const std::string& build) {
-    std::map<std::string, std::string> out;
+// One compilation of the build: its source, its object as the build names it, and its command without the compiler, the
+// source, the output, the coverage, the modules and the dependency files.
+struct Compiled { std::string file, object, flags; };
+
+std::vector<Compiled> compiled(const std::string& build) {
+    std::vector<Compiled> out;
     const auto doc = rsc::json::parse(slurp(build + "/compile_commands.json"));
     if (!doc || !doc->is_array()) return out;
     for (const auto& e : doc->array()) {
-        const std::string file = e.get("file")->string();
-        if (file.find("/tests/") == std::string::npos || !file.ends_with(".cpp")) continue;
+        Compiled c{e.get("file")->string(), {}, {}};
         std::istringstream words(e.get("command")->string());
-        std::string cmd, w;
+        std::string w;
         words >> w;   // the compiler
         while (words >> w) {
-            if (w == "-o" || w == "-c" || w == "-x" || w == "-MF" || w == "-MT" || w == "-MQ") { words >> w; continue; }
+            if (w == "-o") { words >> c.object; continue; }
+            if (w == "-c" || w == "-x" || w == "-MF" || w == "-MT" || w == "-MQ") { words >> w; continue; }
             if (w == "--coverage" || w == "-fmodules-ts" || w == "-MD" || w == "-MMD" || w.starts_with("-fmodule-mapper=") ||
-                w.starts_with("-fdeps-format=") || w == file)
+                w.starts_with("-fdeps-format=") || w == c.file)
                 continue;
-            cmd += w + " ";
+            c.flags += w + " ";
         }
-        out[fs::path(file).stem().string()] = cmd + ::quoted(file);
+        out.push_back(std::move(c));
     }
     return out;
 }
 
-std::string catch2_libraries(const std::string& build) {
+// The test units, by name, each with its command, its source last: the sources of the build's test program, and no other
+// program kept under tests/.
+std::map<std::string, std::string> unit_commands(const std::string& build) {
+    std::map<std::string, std::string> out;
+    for (const auto& c : compiled(build))
+        if (c.object.find("spatium_tests.dir/") != std::string::npos) out[fs::path(c.file).stem().string()] = c.flags + ::quoted(c.file);
+    return out;
+}
+
+// What a test unit built alone is linked with: Catch2, and the library's compiled part where the build has made it.
+std::string test_libraries(const std::string& build) {
     std::istringstream in(slurp(build + "/build.ninja"));
     for (std::string l; std::getline(in, l);)
         if (l.find("LINK_LIBRARIES") != std::string::npos && l.find("Catch2") != std::string::npos) {
             std::istringstream w(l.substr(l.find('=') + 1));
             std::string lib, libs;
             while (w >> lib)
-                if (lib.find("Catch2") != std::string::npos) libs += lib + " ";
+                if (lib.find("Catch2") != std::string::npos || lib.starts_with("-Wl,-rpath,") || fs::is_regular_file(fs::path(build) / lib)) libs += lib + " ";
             return libs;
         }
     return {};
@@ -152,19 +184,15 @@ struct Verdict {
 
 int mutate(int argc, char** argv) {
     const fs::path root = fs::canonical(argv[2]);
-    std::ifstream map_in(argv[3]);
-    if (!map_in) {
-        std::fprintf(stderr, "rsc_tests: cannot read %s\n", argv[3]);
-        return 2;
-    }
-    const auto map = cov::TestMap::read(map_in);
     const std::string build = fs::canonical(argv[4]).string();
     const fs::path out = fs::absolute(argv[5]);
     const unsigned jobs = argc > 6 ? unsigned(std::atoi(argv[6])) : 4;
     fs::create_directories(out);
     const auto commands = unit_commands(build);
-    const std::string catch2 = catch2_libraries(build);
+    const std::string catch2 = test_libraries(build);
     const std::string diff{std::istreambuf_iterator<char>(std::cin), {}};
+    const auto at_map = mapped(root, argv[3], diff);
+    const auto& map = at_map.map;
 
     // the mutants of the changed lines of the library's headers, each with the cases that execute its line
     struct Job { std::string file; rsc::mutate::Mutant m; std::vector<std::size_t> cases; };
@@ -176,11 +204,13 @@ int mutate(int argc, char** argv) {
         const std::map<int, std::vector<std::size_t>>* by = nullptr;
         for (const auto& [name, L] : map.by_line)
             if (name == abs.string()) by = &L;
+        const auto since = at_map.since.find(rel);
         for (auto& m : rsc::mutate::of_lines(slurp(abs), lines)) {
-            std::vector<std::size_t> cs;
+            std::set<std::size_t> cs;
             if (by)
-                if (const auto it = by->find(m.line); it != by->end()) cs = it->second;
-            work.push_back({rel, std::move(m), std::move(cs)});
+                for (int l : since == at_map.since.end() ? std::set<int>{m.line} : cov::before(since->second, m.line))
+                    if (const auto it = by->find(l); it != by->end()) cs.insert(it->second.begin(), it->second.end());
+            work.push_back({rel, std::move(m), {cs.begin(), cs.end()}});
         }
     }
     // a unit that compiles each header (one of the units whose cases execute some line of it)
@@ -345,7 +375,7 @@ int build_map(int argc, char** argv) {
     const char* gcov_env = std::getenv("GCOV");
     const std::string gcov = gcov_env && *gcov_env ? gcov_env : "gcov";
     const auto commands = unit_commands(build);
-    const std::string catch2 = catch2_libraries(build);
+    const std::string catch2 = test_libraries(build);
     std::vector<std::pair<std::string, std::string>> units;
     for (const auto& [name, cmd] : commands)
         if (std::regex_search(name, match)) units.push_back({name, cmd});
@@ -392,6 +422,7 @@ int build_map(int argc, char** argv) {
     std::vector<std::thread> pool;
     for (unsigned t = 0; t < std::max(1u, jobs); ++t) pool.emplace_back(worker);
     for (auto& t : pool) t.join();
+    if (const auto r = rsc::process::run("git rev-parse HEAD", prefix); r.code == 0) std::ofstream(out / "rev") << r.text;
     std::ofstream all_map(out / "map.tsv"), all_cases(out / "cases.tsv");
     std::size_t cases = 0, failing = 0, rows = 0;
     for (const auto& [name, cmd] : units) {
@@ -409,7 +440,7 @@ int build_map(int argc, char** argv) {
 
 // pr: one change against its base, as a CI job or a local hook runs it -- the judge's loop (rsc/core/judge.hpp) over
 // the steps that exist: its size and whether rsc/ (the oracle) changed, reported; the tests no weaker by name and count;
-// the cases the map selects pass; the base's recorded laws on the spaces the change reaches, where a check that did not
+// the cases the map selects pass, and every case of a changed test source; every other changed source compiles; the base's recorded laws on the spaces the change reaches, where a check that did not
 // answer fails; the mutants of the changed lines, their score and survivors reported. OUT_DIR/pr.json holds the verdict.
 int pr(int argc, char** argv) {
     namespace jd = rsc::judge;
@@ -455,64 +486,125 @@ int pr(int argc, char** argv) {
         for (const auto& g : w.gone) seen += "; gone: " + g;
         return jd::Result{!w.weaker(), text(seen)};
     }});
-    std::size_t to_nobody = 0;
+    const auto names = [&](const std::string& args) {
+        std::set<std::string> out;
+        std::istringstream in(git("diff --name-only --no-renames " + args));
+        for (std::string n; std::getline(in, n);) out.insert(n);
+        return out;
+    };
+    const auto test_source = [](const std::string& f) { return f.starts_with("tests/") && f.ends_with(".cpp"); };
+    // A pair of paths (tests/symmetry/pairs/) holds no case: it registers itself, and the program beside it runs what is
+    // registered. A changed pair is built with the sweep, which then runs it alone; the registry's own test with every pair.
+    const fs::path symmetry = root / "tests/symmetry";
+    const auto beside = [&](const std::string& unit) {
+        if (fs::exists(symmetry / "pairs" / (unit + ".cpp"))) return " -I" + ::quoted((root / "tests").string()) + " " + ::quoted((symmetry / "sweep.cpp").string());
+        std::string all;
+        if (unit == "test_symmetry")
+            for (const auto& e : fs::directory_iterator(symmetry / "pairs")) all += " " + ::quoted(e.path().string());
+        return all;
+    };
+    const auto errors = [](const std::string& output) {   // the first lines of a build's output that name one
+        std::string seen;
+        std::istringstream lines(output);
+        int n = 0;
+        for (std::string l; n < 3 && std::getline(lines, l);)
+            if (l.find("error:") != std::string::npos || l.find("undefined reference") != std::string::npos) seen += "; " + l.substr(0, 200), ++n;
+        return seen;
+    };
+    const auto programs = compiled(build);
+    const auto units = unit_commands(build);
+    const std::string libraries = test_libraries(build);
+    const auto touched = names(base);
+    std::set<std::string> built;   // the units the next step built, in whole
+    // The cases that ran a changed line, and every case of a unit whose own source changed: a new or rewritten case is in
+    // no map. Only the units holding them are built, each alone with its own command, in parallel: at -O0 for a few cases,
+    // at -O2 for a whole unit, where the run outweighs the build (test_position: 33 s against more than 420).
     steps.push_back({"selected cases", true, [&] {
-        std::ifstream in(map_path);
-        if (!in) return jd::Result{false, text("cannot read the map " + map_path)};
-        const auto map = cov::TestMap::read(in);
-        const auto s = map.select(cov::changed_lines(diff));
-        to_nobody = s.to_nobody.size();
-        std::string filter, names;
-        for (auto i : s.cases) filter += (filter.empty() ? "" : ",") + filter_of(map.cases[i].name);
-        const std::string summary = std::to_string(s.cases.size()) + " of " + std::to_string(map.cases.size()) + " cases for " +
-                                    std::to_string(s.changed) + " changed lines (" + std::to_string(s.executed) + " executed by a case, " +
-                                    std::to_string(to_nobody) + " by none, " + std::to_string(s.unmapped.size()) + " files not in the map)";
-        if (s.cases.empty()) return jd::Result{true, text(summary)};
-        // With no test binary in BUILD (a configured tree, nothing built) or RSC_PR_UNITS=1, only the units that hold
-        // the selected cases are built, each alone at -O0 with its own compile command, in parallel, and only those
-        // cases run: a change pays for the tests it needs, not for every unit its headers reach.
-        const char* units_env = std::getenv("RSC_PR_UNITS");
-        if ((units_env && std::string(units_env) == "1") || !fs::exists(build + "/tests/spatium_tests")) {
-            const auto commands = unit_commands(build);
-            const std::string catch2 = catch2_libraries(build);
-            std::map<std::string, std::vector<std::size_t>> by_unit;
-            for (auto i : s.cases) by_unit[map.cases[i].unit].push_back(i);
-            std::vector<std::pair<std::string, std::vector<std::size_t>>> units(by_unit.begin(), by_unit.end());
-            const fs::path udir = out / "units";
-            fs::create_directories(udir);
-            std::atomic<std::size_t> at{0};
-            std::mutex m;
-            std::vector<std::string> failed;
-            const auto worker = [&] {
-                for (std::size_t k; (k = at++) < units.size();) {
-                    const auto& [unit, cs] = units[k];
-                    const auto cmd = commands.find(unit);
-                    const std::string exe = (udir / unit).string();
-                    const auto b = cmd == commands.end() ? rsc::process::Output{127, false, 0, "no compile command"}
-                                                         : rsc::process::run("g++ " + cmd->second + " -O0 -w -o " + ::quoted(exe) + " " + catch2, build, 900);
-                    std::string f;
-                    for (auto c : cs) f += (f.empty() ? "" : ",") + filter_of(map.cases[c].name);
-                    const auto r = b.code ? b : rsc::process::run(::quoted(exe) + " --warn UnmatchedTestSpec " + ::quoted(f), root.string(), 600);
-                    if (b.code == 0) fs::remove(exe);
-                    if (r.code || r.timed_out) {
-                        std::lock_guard lock(m);
-                        failed.push_back(unit + (b.code ? " (does not build)" : r.timed_out ? " (timed out)" : ""));
-                    }
-                }
-            };
-            std::vector<std::thread> pool;
-            for (int t = 0; t < std::max(1, std::atoi(jobs.c_str())); ++t) pool.emplace_back(worker);
-            for (auto& t : pool) t.join();
-            std::string seen = summary + "; " + std::to_string(units.size()) + " units built alone";
-            for (const auto& u : failed) seen += "; failed: " + u;
-            return jd::Result{failed.empty(), text(seen)};
+        const auto m = mapped(root, map_path, diff);
+        auto lines = cov::changed_lines(diff);
+        for (const auto& f : names("--diff-filter=D " + base))   // a deleted file: whatever ran it
+            for (const auto& [name, L] : m.map.by_line)
+                if (name.ends_with("/" + f))
+                    for (const auto& [l, cs] : L) lines[f].insert(l);
+        const auto s = m.map.select(lines, m.since);
+        std::map<std::string, std::string> run;   // unit -> the filter of its cases, empty for all
+        std::set<std::string> other;              // units whose source is not the one the map ran: their names may be gone
+        for (const auto& f : m.rev.empty() ? touched : names(m.rev))
+            if (test_source(f)) other.insert(fs::path(f).stem().string());
+        for (auto i : s.cases) {
+            const auto& [unit, name] = m.map.cases[i];
+            if (!other.count(unit)) run[unit] += (run[unit].empty() ? "" : ",") + filter_of(name);
+            else if (units.count(unit)) run[unit];
         }
-        const auto r = rsc::process::run(::quoted(build + "/tests/spatium_tests") + " --warn UnmatchedTestSpec " + ::quoted(filter), root.string(), 1800);
-        std::string last;   // Catch2's summary: the last line that is not empty
-        std::istringstream lines(r.text);
-        for (std::string l; std::getline(lines, l);)
-            if (l.find_first_not_of(" =") != std::string::npos) last = l;
-        return jd::Result{r.code == 0 && !r.timed_out, text(summary + (r.timed_out ? "; timed out" : "; " + last.substr(0, 200)))};
+        for (const auto& f : touched)
+            if (const auto u = fs::path(f).stem().string(); test_source(f) && units.count(u) && fs::exists(root / f)) run[u].clear();
+        const std::string summary = std::to_string(s.cases.size()) + " of " + std::to_string(m.map.cases.size()) + " cases for " +
+                                    std::to_string(s.changed) + " changed lines (" + std::to_string(s.executed) + " executed by a case, " +
+                                    std::to_string(s.to_nobody.size()) + " by none, " + std::to_string(s.unmapped.size()) + " files not in the map" +
+                                    (m.rev.empty() ? "; the map names no commit, read as the base's" : "") + "); " + std::to_string(run.size()) + " units built alone";
+        const std::vector<std::pair<std::string, std::string>> todo(run.begin(), run.end());
+        const fs::path udir = out / "units";
+        fs::create_directories(udir);
+        std::atomic<std::size_t> at{0};
+        std::mutex lock;
+        std::string failed;
+        const auto worker = [&] {
+            for (std::size_t k; (k = at++) < todo.size();) {
+                const auto& [unit, filter] = todo[k];
+                const auto cmd = units.find(unit);
+                const std::string exe = (udir / unit).string(), with = beside(unit);
+                const bool sweep = with.ends_with("sweep.cpp'");
+                const auto b = cmd == units.end() ? rsc::process::Output{127, false, 0, "error: no compile command"}
+                                                  : rsc::process::run("g++ " + cmd->second + with + (filter.empty() && with.empty() ? " -O2" : " -O0") + " -w -o " + ::quoted(exe) + " " + libraries, build, 900);
+                const auto r = b.code ? b : rsc::process::run(::quoted(exe) + (sweep ? " 5000" : filter.empty() ? "" : " --warn UnmatchedTestSpec " + ::quoted(filter)), root.string(), 600);
+                fs::remove(exe);
+                std::string last;   // Catch2's summary: the last line that is not empty
+                std::istringstream said(r.text);
+                for (std::string l; std::getline(said, l);)
+                    if (l.find_first_not_of(" =") != std::string::npos) last = l;
+                std::lock_guard hold(lock);
+                if (!b.code) built.insert(unit);
+                if (r.code || r.timed_out)
+                    failed += "; failed: " + unit + (b.code ? " (does not build)" + errors(b.text) : r.timed_out ? " (timed out)" : " (" + last.substr(0, 200) + ")");
+            }
+        };
+        std::vector<std::thread> pool;
+        for (int k = 0; k < std::max(1, std::atoi(jobs.c_str())); ++k) pool.emplace_back(worker);
+        for (auto& w : pool) w.join();
+        return jd::Result{failed.empty(), text(summary + failed)};
+    }});
+    // What no case ran is compiled at least: a changed source as the build compiles it, a changed header in one program
+    // that includes it. A test source no CMakeLists names is built by nobody, and refused.
+    steps.push_back({"compiles", true, [&] {
+        std::set<std::string> objects;
+        std::string seen, orphans;
+        const auto object = [&](const Compiled& c) {
+            if (!built.count(fs::path(c.file).stem().string())) objects.insert(fs::path(c.object).is_absolute() ? fs::relative(c.object, build).string() : c.object);
+        };
+        std::vector<std::pair<const Compiled*, std::string>> texts;
+        for (const auto& f : touched) {
+            const bool header = f.ends_with(".hpp") || f.ends_with(".h");
+            if ((!header && !f.ends_with(".cpp")) || !fs::exists(root / f)) continue;
+            const Compiled* by = nullptr;
+            if (header && texts.empty())
+                for (const auto& c : programs) texts.push_back({&c, slurp(c.file)});
+            if (header) {
+                const std::string name = "/" + fs::path(f).filename().string();
+                for (const auto& [c, body] : texts)
+                    if (body.find(name + ">") != std::string::npos || body.find(name + "\"") != std::string::npos || body.find("\"" + name.substr(1) + "\"") != std::string::npos)
+                        if (!by || built.count(fs::path(c->file).stem().string())) by = c;
+            } else
+                for (const auto& c : programs)
+                    if (!by && c.file == (root / f).string()) by = &c;
+            if (by) object(*by);
+            else if (test_source(f) && slurp((root / "tests/CMakeLists.txt").string()).find(fs::path(f).filename().string()) == std::string::npos) orphans += "; no CMakeLists names " + f;
+            else seen += (seen.empty() ? "; compiled by nothing here: " : ", ") + f;
+        }
+        std::string wanted;
+        for (const auto& o : objects) wanted += " " + ::quoted(o);
+        const auto r = objects.empty() ? rsc::process::Output{0, false, 0, {}} : rsc::process::run("cmake --build . -j " + jobs + " --target" + wanted + " -- -k 0", build, 1800);
+        return jd::Result{r.code == 0 && !r.timed_out && orphans.empty(),
+                          text(std::to_string(objects.size()) + " objects built" + seen + orphans + (r.code ? "; failed" + errors(r.text) : r.timed_out ? "; timed out" : ""))};
     }});
     steps.push_back({"no regress", true, [&] {
         const auto ch = sh(::quoted(build + "/rsc/rsc_laws") + " changed . " + base, 600);
@@ -558,19 +650,17 @@ int pr(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     if (argc >= 3 && !std::strcmp(argv[1], "select")) return select(argc, argv);
     if (argc >= 6 && !std::strcmp(argv[1], "mutate")) return mutate(argc, argv);
     if (argc >= 5 && !std::strcmp(argv[1], "map")) return build_map(argc, argv);
-    if (argc >= 7 && !std::strcmp(argv[1], "pr")) try {
-        return pr(argc, argv);
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "rsc_tests pr: %s\n", e.what());
-        return 2;
-    }
+    if (argc >= 7 && !std::strcmp(argv[1], "pr")) return pr(argc, argv);
     std::fprintf(stderr, "usage: git diff -U0 BASE | rsc_tests select MAP.tsv [CASES.tsv]\n"
                          "       git diff -U0 BASE | rsc_tests mutate ROOT MAP.tsv BUILD OUT_DIR [JOBS]\n"
                          "       rsc_tests pr ROOT MAP.tsv BUILD BASE OUT_DIR [JOBS]\n"
                          "       rsc_tests map BUILD OUT_DIR PREFIX [UNIT_REGEX] [JOBS]\n");
+    return 2;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "rsc_tests: %s\n", e.what());
     return 2;
 }
