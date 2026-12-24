@@ -187,6 +187,75 @@ jobs:
             exit 1
           fi
 
+  # RSC on every pull request: the change through the judge's loop (rsc_tests pr) -- its size and whether it changes
+  # the oracle (rsc/), the tests no weaker by name and count, the cases the test map selects for its lines, the base's
+  # recorded laws on the spaces it reaches (every space when the oracle changed; a check that did not answer fails),
+  # and the mutants of its changed lines with their survivors. The map (each case's executed lines) is built nightly
+  # by rsc-map and restored from the cache; pr.json and the survivors are kept as an artifact.
+  rsc-pr:
+    name: RSC on the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@v27
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - uses: actions/cache/restore@v4
+        with:
+          path: rsc-map
+          key: rsc-map-${{ github.run_id }}
+          restore-keys: rsc-map-
+      - name: Build what the loop runs
+        run: |
+          nix develop --command bash -c '
+            cmake -B build-rsc -G Ninja -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_BUILD_TYPE=Release \
+              -DSPATIUM_BUILD_VIEWER=OFF -DSPATIUM_BUILD_BENCHMARKS=OFF -DSPATIUM_BUILD_TESTS=ON \
+              -DSPATIUM_EIGEN=ON -DSPATIUM_BOOST=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON &&
+            cmake --build build-rsc -j --target spatium_tests rsc_laws rsc_tests'
+      - name: The change through the loop
+        run: |
+          test -s rsc-map/map.tsv || { echo "::error::no test map in the cache: run rsc-map (workflow_dispatch)"; exit 1; }
+          nix develop --command bash -c \
+            'build-rsc/rsc/rsc_tests pr . rsc-map/map.tsv build-rsc ${{ github.event.pull_request.base.sha }} rsc-out 4'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rsc-pr
+          path: rsc-out/pr.json
+          if-no-files-found: ignore
+
+  # The map rsc-pr reads: every test case run alone on a --coverage build, the lines it executed. Nightly and by hand.
+  rsc-map:
+    name: RSC test map
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    needs: changes
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v27
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Build the map
+        run: |
+          nix develop --command bash -c '
+            cmake -B build-map -G Ninja -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_BUILD_TYPE=Debug \
+              -DSPATIUM_BUILD_VIEWER=OFF -DSPATIUM_BUILD_BENCHMARKS=OFF -DSPATIUM_BUILD_TESTS=ON \
+              -DSPATIUM_EIGEN=ON -DSPATIUM_BOOST=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON &&
+            cmake --build build-map -j --target rsc_tests &&
+            build-map/rsc/rsc_tests map build-map rsc-map . . 4'
+      - uses: actions/cache/save@v4
+        with:
+          path: rsc-map
+          key: rsc-map-${{ github.run_id }}
+
   dependency-graph:
     name: dependency graph is up to date
     runs-on: ubuntu-24.04

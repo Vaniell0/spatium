@@ -781,8 +781,8 @@ template<class Sig> std::vector<std::string> changes(World<Sig>& w, const Record
                 continue;
             }
             if (was_h == now_h && was_d == now_d) continue;
-            const char* what = was_h && !now_h ? "held, now fails" : now_h && !was_h ? "failed, now holds"
-                             : now_d ? "is now defined" : "is no longer defined";
+            const char* what = was_d && !now_d ? "is no longer defined" : was_h && !now_h ? "held, now fails"
+                             : now_h && !was_h ? "failed, now holds" : now_d ? "is now defined" : "is no longer defined";
             out.push_back(w.spaces[k]->name + ": " + L.lhs + " " + L.rel + " " + L.rhs + " " + what);
         }
     }

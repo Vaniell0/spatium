@@ -123,3 +123,18 @@ TEST_CASE("rsc_judge: a verdict is a row of the ledger, refused or accepted", "[
     REQUIRE(std::getline(in, line));
     CHECK(rsc::json::dump(*rsc::json::parse(line), -1) == line);
 }
+
+TEST_CASE("judge: a law check that did not answer is no pass", "[rsc][judge]") {
+    namespace jd = rsc::judge;
+    const std::string none = "966 laws checked on 1 spaces (E1): 0 changes\n";
+    const std::string one = "966 laws checked on 2 spaces (E1, S2): 1 changes\n  S2: a = b held, now fails\n";
+    CHECK(jd::hold_answered(0, false, none).empty());
+    CHECK(jd::hold_answered(1, false, one).empty());
+    // the silences that used to read as "no change"
+    CHECK_FALSE(jd::hold_answered(0, true, none).empty());                                       // timed out
+    CHECK_FALSE(jd::hold_answered(2, false, "rsc_laws check: a space named is not one of the matrix's\n").empty());
+    CHECK_FALSE(jd::hold_answered(134, false, "").empty());                                      // aborted
+    CHECK_FALSE(jd::hold_answered(0, false, "").empty());                                        // said nothing
+    CHECK_FALSE(jd::hold_answered(1, false, "966 laws checked on 1 spaces (E1): 2 changes\n  E1: a = b held, now fails\n").empty());
+    CHECK_FALSE(jd::hold_answered(0, false, "966 laws checked on 0 spaces (): 0 changes\n").empty());   // asked of none
+}
