@@ -403,8 +403,9 @@ bool space_ops(const std::string& t) {
            t.find("d(") != std::string::npos || t.find("g_") != std::string::npos;
 }
 
-// The matrix's spaces, named once by their types: `Impl<the type>` is what the -O0 IR spells, so a function reached
-// from a changed line is a space's when its name carries that. The world is built from the same list.
+// The matrix's spaces, named once by their types: `laws::Impl<the type>` is what the -O0 IR spells, so a function
+// reached from a changed line is a space's when its demangled name carries that (see functions_reach). The world is
+// built from the same list.
 const std::vector<std::string> space_names = {"E1", "E3", "E4", "S1", "S2", "S3", "S7", "H1", "H2", "H4", "S2xE1", "SPD2-logE",
     "SPD2-affine", "Torus-chart", "Torus-typed", "Sphere-implicit", "Sphere-implicit-typed", "S2-derived", "H2-derived",
     "Cylinder-ADL", "S2xH2", "H2xE3", "S2xS2", "SPD2-affinexS2", "CylinderxE3"};
@@ -969,7 +970,9 @@ int hunt(const std::string& record, const std::string& name, int budget, const s
 // changed line is in, the call graph says which functions reach them, and a function named for a space's
 // implementation is that space's. Where the reach by functions cannot be trusted the caller is told (`fallback`):
 // a changed line of code that is in no function (a constant at namespace scope, a template parameter, a class's
-// layout), or a removal, which the diff names by no line of the new side.
+// layout), or a removal, which the diff names by no line of the new side. A space is a reached function's when that
+// function belongs to the space's `Impl`, compared by demangled names: the mangled spelling of a compound type carries
+// the substitutions its enclosing symbol made, so the type's own `typeid` name is not a substring of it.
 std::set<std::string> functions_reach(const std::string& ir, const std::filesystem::path& root, const std::string& rev,
                                       bool& fallback) {
     std::ifstream in(ir);
@@ -1012,10 +1015,21 @@ std::set<std::string> functions_reach(const std::string& ir, const std::filesyst
     }
     const std::set<std::string> reach = g.reaching(hit);
     if (space_type.empty()) AllSpaces::name();
+    // `laws::Impl<the space's type>` is how the IR spells a space's own functions; spaces are dropped, since the
+    // demangler's `> >` and `, ` spellings differ from the type's own
+    const auto squeeze = [](std::string s) {
+        std::erase(s, ' ');
+        return s;
+    };
+    std::vector<std::pair<std::string, std::string>> needles;
+    for (const auto& [space, type] : space_type)
+        needles.emplace_back(space, "laws::Impl<" + squeeze(rsc::law_map::demangled(type)) + ">");
     std::set<std::string> out;
-    for (const auto& name : reach)
-        for (const auto& [space, type] : space_type)
-            if (name.find("ImplI" + type) != std::string::npos) out.insert(space);
+    for (const auto& name : reach) {
+        const std::string d = squeeze(rsc::law_map::demangled(name));
+        for (const auto& [space, needle] : needles)
+            if (d.rfind(needle, 0) == 0) out.insert(space);
+    }
     return out;
 }
 

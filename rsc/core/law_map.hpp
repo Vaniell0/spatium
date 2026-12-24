@@ -15,6 +15,8 @@
 #pragma once
 
 #include <cctype>
+#include <cstdlib>
+#include <cxxabi.h>
 #include <map>
 #include <set>
 #include <sstream>
@@ -22,6 +24,19 @@
 #include <vector>
 
 namespace rsc::law_map {
+
+// A symbol's name as the compiler prints it; the symbol itself when it is not mangled. Two names of one type are equal
+// only demangled: the mangled spelling of a compound type depends on the substitutions its enclosing symbol has already
+// made (`laws::Impl<connectivity::Prod<S2, H2>>` spells `connectivity` as `S1_`, a `typeid(...).name()` of the same type
+// as `S_`), so a type's own mangled name is not a substring of the symbol's.
+inline std::string demangled(const std::string& name) {
+    int status = 0;
+    char* d = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status);
+    if (status != 0 || d == nullptr) return name;
+    std::string out(d);
+    std::free(d);
+    return out;
+}
 
 struct Function {
     std::string name;             // the IR's symbol (mangled when the source was C++)
