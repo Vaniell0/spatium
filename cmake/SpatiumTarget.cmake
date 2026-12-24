@@ -19,6 +19,11 @@ function(spatium_add_example)
     set(_single NAME)
     set(_multi SOURCES LIBS OPTIONS INCLUDE_DIRS)
     cmake_parse_arguments(EX "${_opts}" "${_single}" "${_multi}" ${ARGN})
+    # -march=native only where SPATIUM_NATIVE_ARCH asks for it: a binary tuned to the build host faults with SIGILL
+    # elsewhere, and a compiler cache keyed on the flag's text hands one runner's objects to another CPU (CI did)
+    if(NOT SPATIUM_NATIVE_ARCH)
+        list(REMOVE_ITEM EX_OPTIONS -march=native)
+    endif()
 
     if(NOT EX_NAME)
         message(FATAL_ERROR "spatium_add_example: NAME required")
